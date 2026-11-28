@@ -37,3 +37,8 @@ if(DNT_BUILD_TESTS)
 endif()
 
 add_subdirectory(core)
+
+# The CLI needs a POSIX terminal and sockets.
+if(UNIX)
+  add_subdirectory(products/cli)
+endif()

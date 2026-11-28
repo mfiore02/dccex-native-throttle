@@ -272,7 +272,7 @@ The view is the complete description of what the display shows. The CLI prints i
 
 == Shape
 
-- Runs on macOS and Linux. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi.
+- Runs on macOS and Linux as `dnt-cli --host <host> --port <port>`. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi, and reconnects every 2 seconds if the connection drops.
 - One thread, one `poll()` loop over standard input and the socket, calling the core exactly as the firmware's main loop will.
 - Two ways in. *Live keys* is the main interactive mode: single keystrokes act as the throttle's controls, with no Enter. *Typed commands* cover everything else and are what scripts use; in live mode, `:` opens a one-line prompt for them.
 - Later, a full-screen mode that draws the view the way the OLED will.
@@ -295,7 +295,8 @@ A cab is selected, and the control keys act on it. Lowercase letters are control
   [`j`, `k`], [F-A, F-B], [Press on, press off.],
   [`!`], [Emergency stop], [Stops every loco and turns track power off.],
   [`0`-`9`, `*`, `#`, `A`-`D`], [Keypad], [Typed as-is: `A4014#` assigns loco 4014 to cab A.],
-  [`:`], [none], [Opens the typed-command prompt; Enter runs the command and returns to live keys.],
+  [`:`], [none], [Opens the typed-command prompt; Enter runs the command, Escape abandons it.],
+  [Ctrl-C], [none], [Quit.],
 )
 
 The key choices are a first pass and easy to change.
@@ -355,8 +356,8 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
 
 - *Core unit tests* with doctest on the host. A fake transport records commands sent; a fake clock is advanced by the test. Tests read as scenarios: assign loco 3 to cab A, turn the encoder 5 detents, expect `<t 3 5 1>`.
 - *Recorded traffic* from the layout, replayed into the core, checking the view.
-- *A fake command station* in `tools/`: a small server that answers like DCC-EX, so CLI sessions can run in CI and failure cases can be produced on demand.
-- *Scripted CLI sessions* against the fake station, with expected output.
+- *A fake command station*, `tools/fake_station.py`: a small server that answers like DCC-EX and broadcasts to every client like JMRI, so CLI sessions can run in CI and failure cases can be produced on demand.
+- *Scripted CLI sessions* against the fake station, checking both the commands the station receives and the CLI's output. Run by `ctest` as `cli.integration`.
 - *Manual sessions* against the layout through JMRI.
 
 = Build

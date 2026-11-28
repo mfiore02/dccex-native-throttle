@@ -16,7 +16,7 @@ This is not an official DCC-EX project.
 ## Status
 
 Early development. The core handles loco assignment from the keypad, speed and direction, and
-connection and resynchronization. The design is in [`docs/spec.typ`](docs/spec.typ); build the PDF
+connection and resynchronization; the CLI drives it from the keyboard or a script. The design is in [`docs/spec.typ`](docs/spec.typ); build the PDF
 with [Typst](https://typst.app): `typst compile docs/spec.typ`.
 
 ## Building and testing
@@ -31,6 +31,47 @@ ctest --test-dir build
 
 To build against a local libdccex checkout instead of the pinned commit, add
 `-DFETCHCONTENT_SOURCE_DIR_LIBDCCEX=../libdccex` to the first command.
+
+## Running the CLI
+
+```sh
+./build/products/cli/dnt-cli --host <jmri-or-command-station> --port <port>
+```
+
+With JMRI, enable the DCC++ over TCP server (DCC-EX menu) and use its port. The CLI reconnects on
+its own if the connection drops.
+
+In a terminal, single keys are the controls, acting on the selected cab:
+
+| Key | Does |
+|---|---|
+| Up / Down | Speed, one step per press; hold to keep turning |
+| Tab | Switch between cab A and B |
+| `f` `n` `r` | Direction lever: forward, neutral, reverse |
+| `h` | Horn, while held |
+| `b`, `j`, `k` | Bell, F-A, F-B |
+| `x` | Emergency stop for the selected cab's loco |
+| `!` | Emergency stop for the whole layout |
+| `0`-`9` `*` `#` `A`-`D` | Keypad, e.g. `A4014#` puts loco 4014 on cab A |
+| `:` | Type a command (`:help` lists them) |
+| Ctrl-C | Quit |
+
+Terminals that support the kitty keyboard protocol, including iTerm2, Ghostty, kitty and WezTerm,
+report key releases, so the horn sounds exactly as long as `h` is held. Elsewhere the CLI infers
+releases from auto-repeat.
+
+Without a terminal, the CLI reads typed commands from standard input, one per line, which makes
+sessions scriptable:
+
+```sh
+printf 'wait 300\nkey A3#\nwait 200\nturn a +5\nwait 200\nquit\n' | ./build/products/cli/dnt-cli --host localhost --port 2560
+```
+
+After assigning a loco, give the station a moment to report its state: until it does, the encoder
+is ignored, so a cab never drives a train from a guessed speed.
+
+`tools/fake_station.py` is a stand-in command station for trying the CLI without a layout:
+`python3 tools/fake_station.py --port 2560`.
 
 `tools/dccex.py` is a MicroPython test client used to prove the network path to JMRI.
 
