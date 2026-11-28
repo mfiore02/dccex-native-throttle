@@ -234,6 +234,15 @@ The keypad drives every action that is not a dedicated control. The four letter 
 
 #open[Review this grammar in the CLI before building it on hardware: key choices, the recent-list gesture, and the 10-second timeout.]
 
+=== Future: on-screen menus with a navigation stick
+
+Worth exploring: a five-way navigation switch (up, down, left, right, press) alongside or instead of the keypad. Every action could then live in on-screen menus, chosen by moving a highlight, instead of in key sequences that have to be remembered. The recent locos list, function toggles and programming would all become lists to scroll through.
+
+Two things keep this option open at little cost:
+
+- *Core input:* the core would gain one more event, `Navigate(Up | Down | Left | Right | Select)`. Menus would be part of the core's state and the view, like the keypad prompt is now, so the CLI could try menus before any hardware exists.
+- *Hardware:* the TCA8418 keypad scanner handles far more keys than the 3 by 4 keypad uses, so a navigation switch can sit on its matrix without using more Pico pins.
+
 == Programming
 
 - *On the main*, for a cab's loco: enter CV number and value, confirm, and the core sends `<w cab cv value>`. There is no reply to show, only that it was sent.
@@ -324,5 +333,6 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Keypad], [Review the prototype grammar in the CLI.],
+  [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside or instead of the keypad.],
   [Button assignments], [One set for the whole throttle, or per loco.],
 )
