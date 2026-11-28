@@ -1,0 +1,20 @@
+# Build output
+build/
+cmake-build-*/
+
+# Generated docs
+docs/*.pdf
+
+# KiCad backups and local state
+*-backups/
+*.kicad_prl
+fp-info-cache
+
+# FreeCAD backups
+*.FCBak
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+__pycache__/

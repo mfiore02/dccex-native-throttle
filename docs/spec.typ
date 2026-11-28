@@ -1,0 +1,290 @@
+// dccex-native-throttle — specification
+// Compile: typst compile docs/spec.typ   (or: typst watch docs/spec.typ)
+
+#set document(title: "dccex-native-throttle specification", author: "Mike Fiore")
+#set page(paper: "us-letter", margin: (x: 2.2cm, y: 2.2cm), numbering: "1")
+#set text(size: 10.5pt)
+#set heading(numbering: "1.1")
+#set par(justify: true)
+#show raw.where(block: false): box.with(fill: luma(240), inset: (x: 2pt, y: 0pt), outset: (y: 2pt), radius: 2pt)
+#show raw.where(block: true): block.with(fill: luma(245), inset: 8pt, radius: 4pt, width: 100%)
+#show table.cell.where(y: 0): strong
+
+#let open(body) = block(fill: rgb("#faeeda"), inset: 8pt, radius: 4pt, width: 100%)[*Open question.* #body]
+#let decision(body) = block(fill: rgb("#e1f5ee"), inset: 8pt, radius: 4pt, width: 100%)[*Proposed.* #body]
+
+#align(center)[
+  #text(size: 20pt, weight: "bold")[dccex-native-throttle]
+  #v(-6pt)
+  #text(size: 12pt)[A two-train handheld throttle for DCC-EX, and the shared core it is built on]
+  #v(2pt)
+  #text(size: 10pt, fill: luma(90))[Specification · Draft 0.1 · 27 November 2026]
+]
+
+#outline(depth: 2, indent: auto)
+#pagebreak()
+
+= Purpose and scope
+
+This repository builds a WiFi handheld throttle that controls two trains at once on a DCC-EX layout, speaking the DCC-EX native protocol through `libdccex`. It holds everything for the throttle: the behavior, the firmware, the electronics and the enclosure.
+
+The behavior lives in a *core* that knows nothing about hardware. Several *products* are built from the same core:
+
+- *CLI*: runs on a desktop computer, connects to the layout over TCP, and stands in for the physical controls with typed commands. It exists so every feature can be built and tested before, and without, the hardware.
+- *Pico*: the physical throttle, a Raspberry Pi Pico 2 W with encoders, buttons, keypad and display.
+
+A feature is done when it works in the core and is reachable from the CLI. The Pico product then only has to map real controls onto the same core inputs.
+
+== Out of scope
+
+- The DCC-EX protocol itself. That is `libdccex`, a separate repository.
+- Running the layout: routes, turnouts, signals, automation.
+- The WiThrottle protocol.
+
+= Repository layout
+
+```
+core/             throttle behavior, hardware-independent
+  include/ src/ tests/
+products/
+  cli/            desktop product: POSIX sockets, terminal input and output
+  pico/           physical throttle firmware (pico-sdk), later
+tools/            dccex.py, fake command station, capture and replay scripts
+hardware/         KiCad schematic and PCB, later
+cad/              FreeCAD enclosure, later
+docs/             this specification
+```
+
+`libdccex` is pulled in by CMake `FetchContent`, pinned to a tag.
+
+= Architecture
+
+== Layers
+
+#table(
+  columns: (auto, 1fr, auto),
+  stroke: 0.5pt + luma(200),
+  inset: 6pt,
+  [Layer], [Responsibility], [Where],
+  [libdccex], [Framing, decoding and encoding DCC-EX messages.], [Separate repo],
+  [Core], [What the throttle does: which loco each cab controls, speed and direction, functions, emergency stop, programming, keypad entry, what the display shows. Turns control inputs and decoded events into commands and display state.], [`core/`],
+  [Product], [Everything platform-specific: the event loop, the network connection, reading controls, drawing the display, storing settings, the clock.], [`products/*/`],
+)
+
+== The core's boundary
+
+The core is a state machine with three inputs and three outputs. Products connect these to real hardware or to the terminal.
+
+#table(
+  columns: (auto, auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 6pt,
+  [Direction], [What], [Form],
+  [In], [Control events], [`handle(const Input&)`: an encoder moved, a button was pressed or released, a key was typed.],
+  [In], [Bytes from the command station], [`receive(data, len)`: fed to a `libdccex` framer inside the core.],
+  [In], [Time], [`tick(now_ms)`: drives timeouts, encoder acceleration, reconnect pacing.],
+  [Out], [Bytes to the command station], [A send callback the product supplies.],
+  [Out], [Display state], [`view()`: a plain struct describing what should be on screen, plus a change counter so products redraw only when needed.],
+  [Out], [Settings to persist], [A save callback with a small fixed-size settings struct; the product decides where it goes.],
+)
+
+The core never blocks, never reads a clock on its own, and never touches a socket, file or pin. Given the same inputs it always produces the same outputs, which is what makes it testable without hardware or a layout.
+
+```
+             ┌──────────────── product ────────────────┐
+ controls ──▶│ Input ─┐                                 │
+ network  ──▶│ bytes ─┼─▶ Core ──▶ command bytes ──────▶│──▶ network
+ clock    ──▶│ tick  ─┘     │                          │
+             │              ├──▶ View ──▶ render ─────▶│──▶ display / terminal
+             │              └──▶ Settings ──▶ save ───▶│──▶ flash / file
+             └──────────────────────────────────────────┘
+```
+
+== Design constraints for the core
+
+The core follows the same rules as `libdccex`, for the same reasons: it must run unchanged on a microcontroller and on a desktop.
+
+#table(
+  columns: (auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 6pt,
+  [Constraint], [Rule],
+  [Language], [C++17, freestanding headers only, plus `libdccex`.],
+  [Memory], [No heap. Fixed capacities, known at compile time.],
+  [Errors], [No exceptions, no RTTI.],
+  [Concurrency], [Single-threaded. The product calls the core from one thread or core only.],
+  [I/O], [None. All I/O goes through the product.],
+  [Callbacks], [Function pointer plus context pointer, as in `libdccex`.],
+  [Enforcement], [The same CI checks as `libdccex`: include allow-list and no allocation or exception symbols.],
+)
+
+Products are not bound by these rules. The CLI uses the full standard library and POSIX; the Pico product uses pico-sdk.
+
+= Controls
+
+The core sees the physical controls as abstract input events. A product turns whatever it has, real encoders or typed commands, into these events. The two cabs are called A and B.
+
+#table(
+  columns: (auto, auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 6pt,
+  [Control], [Per], [Events],
+  [Speed encoder], [cab], [`Turn(cab, detents)` with a signed detent count; `Push(cab)` and `Release(cab)` for its button.],
+  [Direction toggle], [cab], [`Direction(cab, Forward | Neutral | Reverse)`, sent on change and once at start-up with the switch position.],
+  [Horn button], [cab], [`Press` and `Release`.],
+  [Bell button], [cab], [`Press` and `Release`.],
+  [Function buttons F-A and F-B], [cab], [`Press` and `Release`.],
+  [Emergency stop], [throttle], [`Press` and `Release`.],
+  [Keypad], [throttle], [`Key(k)` for `0` to `9`, `*`, `#`, `A` to `D`.],
+)
+
+Every button reports press and release, even where the behavior only uses one, so momentary functions and long-press gestures need no new events later. The on/off switch cuts power and is not an input.
+
+= Behavior
+
+This section is the feature list. Each item becomes core tests, then CLI commands.
+
+== Cabs and locos
+
+- Each cab holds at most one loco address. A cab with no loco ignores speed, direction and function controls.
+- Assigning a loco to a cab sends `<t cab>` so the cab starts from the station's current speed, direction and functions rather than assuming zero.
+- Loco broadcasts update every cab holding that address, whichever client caused the change. The command station, not the throttle, is the source of truth.
+- The same loco may be on both cabs. Both then show the same state.
+
+#open[What happens to a loco when its cab is reassigned or cleared while it is moving: leave it running, stop it, or refuse until it is stopped?]
+
+== Speed
+
+- Encoder detents change the commanded speed, clamped to 0 to 126.
+- Acceleration: slow turning moves one step per detent; fast turning moves more. The rate comes from detent timing, which is why `tick()` and timestamps matter.
+- Pushing the encoder sets speed 0.
+- Speed commands are sent at most every 50 ms per cab while the encoder moves, always ending with the final value, so a fast spin does not flood the link.
+
+#open[Acceleration curve: thresholds and multipliers. To be tuned in the CLI first, then on real encoders.]
+
+== Direction
+
+#decision[Neutral holds speed at 0 and the encoder is ignored, like a locomotive reverser. Moving the toggle while the loco is moving first sets speed 0, then changes direction. A toggle that disagrees with the loco's direction on assignment takes effect only when the loco is stopped.]
+
+== Functions
+
+- Each loco has a function map: which DCC function the horn, bell, F-A and F-B buttons trigger, and whether each is momentary (on while held) or latching (toggles on press).
+- Default map: horn F2 momentary, bell F1 latching, F-A F0 (headlight) latching, F-B F3 latching.
+- Function state comes from broadcasts, so a latching button always toggles from the true current state.
+- Maps are stored per address in settings, with room for a fixed number of locos.
+
+#open[Later: import names and maps from the JMRI roster through JMRI's JSON interface.]
+
+== Emergency stop
+
+- The emergency stop button sends `<!>`, stopping every loco on the layout.
+- Both cabs show the stop. Each resumes when its encoder is next turned up from 0.
+
+#open[Should a long press, or a cab-specific gesture, stop only that cab's loco with `<t cab -1 dir>`?]
+
+== Keypad and menus
+
+The keypad drives every action that is not a dedicated control.
+
+- *Assign a loco:* `A` or `B`, then the address digits, then `#`. `*` cancels at any point. Example: `A 4 0 1 4 #`.
+- *Track power:* `D`, then `1` for on or `0` for off.
+- *Programming:* `C` enters programming mode (below).
+- The prompt being entered is part of the view, so the display can show it.
+
+#open[Exact menu grammar, and whether power needs a confirmation step. The CLI is the place to try alternatives.]
+
+== Programming
+
+- *On the main*, for a cab's loco: enter CV number and value; the core sends `<w cab cv value>`. There is no reply to show, only that it was sent.
+- *On the programming track*: read a CV, write a CV, read the address, write the address.
+- One programming-track operation at a time, as the command station requires. The core shows "busy" until the reply, `<X>`, or a timeout.
+- Results are shown in the view until dismissed.
+
+== Connection
+
+- The product opens the connection; the core is told when it is up or down.
+- On connect the core sends `<s>` for version and power state, and `<t cab>` for each assigned loco, to resynchronize.
+- While disconnected, controls still update the display but nothing is sent; on reconnect the station's state wins.
+
+= View model
+
+The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
+
+- Per cab: assigned address or none, speed, direction, emergency stop, function states, programming-busy flag.
+- Throttle: connection state, track power, command station version, the keypad prompt in progress, the last programming result or error.
+- A change counter that increments whenever anything in the view changes.
+
+= CLI product
+
+== Shape
+
+- Runs on macOS and Linux. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi.
+- One thread, one `poll()` loop over standard input and the socket, calling the core exactly as the firmware's main loop will.
+- Command-prompt interface first. A full-screen terminal mode, drawing the view like the OLED and mapping keyboard keys to controls, comes after the core is solid.
+
+== Commands
+
+Commands map one to one onto core inputs, so anything done in the CLI is something the physical throttle can do.
+
+#table(
+  columns: (auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Command], [Core input],
+  [`enc a +3`, `enc b -1`], [Encoder turn, in detents],
+  [`push a`, `release a`], [Encoder button],
+  [`dir a fwd`, `dir a n`, `dir a rev`], [Direction toggle],
+  [`press horn a`, `release horn a`], [Horn; likewise `bell`, `fa`, `fb`],
+  [`tap horn a`], [Press then release],
+  [`estop`], [Emergency stop button],
+  [`key A4014#`], [A sequence of keypad keys],
+)
+
+Development helpers, not throttle features:
+
+#table(
+  columns: (auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Command], [Effect],
+  [`view`], [Print the full view],
+  [`raw <...>`], [Send a native command directly, bypassing the core],
+  [`log on`, `log off`], [Show every message sent and received],
+  [`wait 500`], [Pause, for scripts],
+)
+
+The view is printed as a status line whenever it changes. Commands can come from a file or a pipe, so scripted sessions double as integration tests.
+
+= Pico product
+
+Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on PIO, per-cab buttons and toggles on GPIO, keypad on a TCA8418 and a 2.42 inch SSD1309 OLED on I2C, 2 AA cells into VSYS through an ideal diode. Core 1 runs WiFi and the connection; core 0 runs input, the core and the display, with messages passed between them through a queue.
+
+= Testing
+
+- *Core unit tests* with doctest on the host. A fake transport records commands sent; a fake clock is advanced by the test. Tests read as scenarios: assign loco 3 to cab A, turn the encoder 5 detents, expect `<t 3 5 1>`.
+- *Recorded traffic* from the layout, replayed into the core, checking the view.
+- *A fake command station* in `tools/`: a small server that answers like DCC-EX, so CLI sessions can run in CI and failure cases can be produced on demand.
+- *Scripted CLI sessions* against the fake station, with expected output.
+- *Manual sessions* against the layout through JMRI.
+
+= Build
+
+- CMake with presets: `host` builds the core, its tests and the CLI; `pico` cross-compiles the firmware with pico-sdk.
+- `libdccex` by `FetchContent`, pinned to a tag.
+- The core is a library target; each product is an executable that links it.
+
+= Open questions
+
+#table(
+  columns: (auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Topic], [Question],
+  [Reassigning a moving loco], [Leave it running, stop it, or refuse?],
+  [Acceleration], [Curve and thresholds for encoder acceleration.],
+  [Per-cab stop], [A gesture for stopping one loco without stopping the layout?],
+  [Menus], [Keypad grammar and confirmation steps.],
+  [Roster], [When to add the JMRI roster as a source of loco names and function maps.],
+  [Settings], [How many locos' function maps to keep.],
+  [Hardware license], [MIT suits the software; the KiCad and FreeCAD files may want an open hardware license such as CERN-OHL.],
+)

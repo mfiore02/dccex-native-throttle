@@ -1,0 +1,24 @@
+# dccex-native-throttle
+
+A two-train WiFi handheld throttle for [DCC-EX](https://dcc-ex.com) layouts, speaking the DCC-EX
+native protocol through [libdccex](https://github.com/mfiore02/libdccex).
+
+The throttle's behavior lives in a hardware-independent **core**. Several **products** are built
+from it:
+
+- **CLI:** runs on a desktop, connects to the layout over TCP, and stands in for the physical
+  controls with typed commands, so every feature can be built and tested without hardware.
+- **Pico:** the physical throttle, on a Raspberry Pi Pico 2 W.
+
+This is not an official DCC-EX project.
+
+## Status
+
+Design. See the specification in [`docs/spec.typ`](docs/spec.typ); build the PDF with
+[Typst](https://typst.app): `typst compile docs/spec.typ`.
+
+`tools/dccex.py` is a MicroPython test client used to prove the network path to JMRI.
+
+## License
+
+Software: MIT. See [LICENSE](LICENSE). The license for hardware design files is still to be decided.
