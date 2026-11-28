@@ -299,7 +299,10 @@ The key choices are a first pass and easy to change.
 
 *Holding keys.* Ordinary terminals send characters when a key goes down and repeats while it is held, but nothing when it is released. Momentary controls such as the horn need the release, so the CLI uses the kitty keyboard protocol where the terminal supports it, which reports press, repeat and release separately. Elsewhere it falls back to treating a key as released once its auto-repeat stops, which makes a momentary control last at least the key-repeat delay and end that much late. Either way the core receives ordinary press and release events.
 
-#open[Whether iTerm2, the author's terminal, reports key releases under the kitty protocol, possibly with "Apps can change how keys are reported" enabled in the profile. If not, the fallback applies there.]
+The CLI keeps track of which keys are down. A press for a key already down is a repeat, and a release for a key it never saw pressed is ignored. Both cases occur in practice:
+
+- iTerm2, tested 28 November 2026 with its default settings, reports presses and releases, but sends auto-repeat as further presses instead of the protocol's repeat events.
+- A key held when the CLI starts, typically the Enter that launched it, produces a release with no press.
 
 == Typed commands
 
@@ -368,7 +371,6 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Keypad], [Review the prototype grammar in the CLI.],
-  [Key releases in iTerm2], [Confirm the kitty keyboard protocol reports releases there; otherwise use the auto-repeat fallback.],
   [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside or instead of the keypad.],
   [Button assignments], [One set for the whole throttle, or per loco.],
 )
