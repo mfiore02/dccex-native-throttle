@@ -15,8 +15,22 @@ This is not an official DCC-EX project.
 
 ## Status
 
-Design. See the specification in [`docs/spec.typ`](docs/spec.typ); build the PDF with
-[Typst](https://typst.app): `typst compile docs/spec.typ`.
+Early development. The core handles loco assignment from the keypad, speed and direction, and
+connection and resynchronization. The design is in [`docs/spec.typ`](docs/spec.typ); build the PDF
+with [Typst](https://typst.app): `typst compile docs/spec.typ`.
+
+## Building and testing
+
+Requires CMake 3.21+ and a C++17 compiler. libdccex and doctest are fetched automatically.
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build
+```
+
+To build against a local libdccex checkout instead of the pinned commit, add
+`-DFETCHCONTENT_SOURCE_DIR_LIBDCCEX=../libdccex` to the first command.
 
 `tools/dccex.py` is a MicroPython test client used to prove the network path to JMRI.
 

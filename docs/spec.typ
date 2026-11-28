@@ -173,7 +173,10 @@ This section is the feature list. Each item becomes core tests, then CLI command
 - Encoder detents change the commanded speed, one step per detent, clamped to 0 to 126.
 - Post-MVP, acceleration: slow turning moves one step per detent, fast turning moves more. The rate comes from detent timing, which is why the core takes the time through `tick()` from the start.
 - The encoder button is an emergency stop for that cab's loco; see Emergency stop.
-- Speed commands are sent at most every 50 ms per cab while the encoder moves, always ending with the final value, so a fast spin does not flood the link.
+- Speed commands are sent at most every 50 ms per cab while the encoder moves, always ending with the final value, so a fast spin does not flood the link. The display follows the encoder at once.
+- Stops and reversals from the direction toggle are sent immediately, never held back by that limit.
+- The encoder does nothing until the station has reported the loco's state after assignment, so a cab never drives a running loco from a guessed speed.
+- While a speed change waits for the limit, a broadcast echoing the older speed does not undo it. An emergency stop reported by the station always wins and cancels the waiting change.
 
 #open[Post-MVP: the acceleration curve, its thresholds and multipliers. To be tuned in the CLI first, then on real encoders.]
 
