@@ -271,9 +271,37 @@ The view is the complete description of what the display shows. The CLI prints i
 
 - Runs on macOS and Linux. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi.
 - One thread, one `poll()` loop over standard input and the socket, calling the core exactly as the firmware's main loop will.
-- Command-prompt interface first. A full-screen terminal mode, drawing the view like the OLED and mapping keyboard keys to controls, comes after the core is solid.
+- Two ways in. *Live keys* is the main interactive mode: single keystrokes act as the throttle's controls, with no Enter. *Typed commands* cover everything else and are what scripts use; in live mode, `:` opens a one-line prompt for them.
+- Later, a full-screen mode that draws the view the way the OLED will.
 
-== Commands
+== Live keys
+
+A cab is selected, and the control keys act on it. Lowercase letters are controls; digits, `*`, `#` and capital `A` to `D` are keypad keys, so the two never collide.
+
+#table(
+  columns: (auto, auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Key], [Control], [Effect],
+  [Tab], [none], [Switch the selected cab between A and B. The status line shows which is selected.],
+  [Up, Down], [Speed encoder], [One detent per keystroke. Holding the key auto-repeats, like spinning the knob.],
+  [`f`, `n`, `r`], [Direction toggle], [Forward, neutral, reverse.],
+  [`x`], [Encoder button], [Emergency stop for the selected cab's loco.],
+  [`h`], [Horn], [Sounds while the key is held.],
+  [`b`], [Bell], [Press on, press off.],
+  [`j`, `k`], [F-A, F-B], [Press on, press off.],
+  [`!`], [Emergency stop], [Stops every loco and turns track power off.],
+  [`0`-`9`, `*`, `#`, `A`-`D`], [Keypad], [Typed as-is: `A4014#` assigns loco 4014 to cab A.],
+  [`:`], [none], [Opens the typed-command prompt; Enter runs the command and returns to live keys.],
+)
+
+The key choices are a first pass and easy to change.
+
+*Holding keys.* Ordinary terminals send characters when a key goes down and repeats while it is held, but nothing when it is released. Momentary controls such as the horn need the release, so the CLI uses the kitty keyboard protocol where the terminal supports it, which reports press, repeat and release separately. Elsewhere it falls back to treating a key as released once its auto-repeat stops, which makes a momentary control last at least the key-repeat delay and end that much late. Either way the core receives ordinary press and release events.
+
+#open[Whether iTerm2, the author's terminal, reports key releases under the kitty protocol, possibly with "Apps can change how keys are reported" enabled in the profile. If not, the fallback applies there.]
+
+== Typed commands
 
 Throttle commands produce exactly the core input events the physical controls produce, so anything done in the CLI is something the throttle can do, and nothing more. Cabs are `a` and `b`.
 
@@ -340,6 +368,7 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Keypad], [Review the prototype grammar in the CLI.],
+  [Key releases in iTerm2], [Confirm the kitty keyboard protocol reports releases there; otherwise use the auto-repeat fallback.],
   [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside or instead of the keypad.],
   [Button assignments], [One set for the whole throttle, or per loco.],
 )
