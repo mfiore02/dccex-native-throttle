@@ -10,6 +10,15 @@ namespace dnt {
 enum class Cab : std::uint8_t { A = 0, B = 1 };
 constexpr std::size_t kCabCount = 2;
 
+// Most locos in one train (consist). Override at build time with
+// -DDNT_MAX_UNITS=<n>.
+#ifndef DNT_MAX_UNITS
+#define DNT_MAX_UNITS 10
+#endif
+constexpr std::size_t kMaxUnits = DNT_MAX_UNITS;
+static_assert(kMaxUnits >= 1 && kMaxUnits <= 255, "DNT_MAX_UNITS must be 1 to 255");
+
+
 // Position of a cab's direction toggle.
 enum class Direction : std::uint8_t { Forward, Neutral, Reverse };
 
@@ -43,18 +52,30 @@ struct Input {
   }
 };
 
-// What the display shows for one cab.
-struct CabView {
-  std::uint16_t address = 0;      // 0 when no loco is assigned
-  bool known = false;             // the loco's state has arrived from the station
-  std::uint8_t speed = 0;         // 0..126
-  bool forward = true;
-  bool emergency_stop = false;
-  std::uint32_t functions = 0;    // F0 in bit 0
-  Direction lever = Direction::Forward;  // direction toggle position
+// One loco in a train.
+struct Unit {
+  std::uint16_t address = 0;
+  bool reversed = false;  // facing opposite to the train
 };
 
-constexpr std::size_t kPromptSize = 32;
+// What the display shows for one cab: the train it drives. Speed, direction,
+// emergency stop and functions are the lead's.
+struct CabView {
+  Unit units[kMaxUnits] = {};     // units[0] is the lead
+  std::uint8_t unit_count = 0;    // 0 when the cab has no train
+  bool known = false;             // the lead's state has arrived from the station
+  std::uint8_t speed = 0;         // 0..126
+  bool forward = true;            // the train's direction
+  bool emergency_stop = false;
+  std::uint32_t functions = 0;    // F0 in bit 0
+  bool drift = false;             // a unit no longer matches the train
+  Direction lever = Direction::Forward;  // direction toggle position
+
+  // The lead's address, or 0 when the cab has no train.
+  std::uint16_t address() const noexcept { return unit_count > 0 ? units[0].address : 0; }
+};
+
+constexpr std::size_t kPromptSize = 40;
 
 // Everything the display shows. Products render it; they never decide what
 // to show.
@@ -86,14 +107,30 @@ public:
   const View& view() const noexcept { return view_; }
 
 private:
+  // Last state reported or commanded for one unit, for drift detection.
+  struct UnitState {
+    bool known = false;
+    std::uint8_t speed = 0;
+    bool loco_forward = true;     // the loco's own direction, facing not applied
+    bool emergency_stop = false;
+    std::uint32_t functions = 0;
+  };
+
   // Per-cab bookkeeping that is not part of the view.
   struct CabControl {
     bool pending = false;          // a speed change is waiting for the rate limit
     bool sent_any = false;         // a speed command has been sent since assignment
     std::uint32_t last_sent_ms = 0;
+    UnitState units[kMaxUnits];    // parallel to CabView::units
+    // What every unit should match: the train as last commanded, or as the
+    // lead last reported when no change of ours was pending.
+    std::uint8_t ref_speed = 0;
+    bool ref_forward = true;
+    bool ref_emergency_stop = false;
   };
 
-  enum class Entry : std::uint8_t { None, CabAddress };
+  enum class Entry : std::uint8_t { None, CabAddress, Menu, PickCab, UnitAddress, Facing };
+  enum class Purpose : std::uint8_t { AddUnit, RemoveUnit };
 
   static constexpr std::size_t kMaxDigits = 5;
 
@@ -103,14 +140,22 @@ private:
   void on_turn(std::size_t i, std::int16_t detents) noexcept;
   void on_lever(std::size_t i, Direction lever) noexcept;
   void on_key(char key) noexcept;
+  void on_digits_step(char key) noexcept;
+  void finish_address(std::uint16_t address) noexcept;
   void on_message(dccex::StringView message) noexcept;
   static void on_message_thunk(void* self, dccex::StringView message) noexcept;
 
   void assign(std::size_t i, std::uint16_t address) noexcept;
+  const char* check_add(std::size_t i, std::uint16_t address) const noexcept;
+  void add_unit(std::size_t i, std::uint16_t address, bool reversed) noexcept;
+  bool remove_unit(std::size_t i, std::uint16_t address) noexcept;
   void command_speed(std::size_t i, std::uint8_t speed, bool forward, bool immediate) noexcept;
   void send_speed(std::size_t i) noexcept;
+  void send_unit(std::size_t i, std::size_t u) noexcept;
   void send_query(std::uint16_t address) noexcept;
+  bool update_drift(std::size_t i) noexcept;
 
+  void start_entry(Entry entry) noexcept;
   void end_entry() noexcept;
   void update_prompt() noexcept;
 
@@ -123,10 +168,12 @@ private:
 
   // Keypad entry in progress.
   Entry entry_ = Entry::None;
+  Purpose purpose_ = Purpose::AddUnit;
   std::size_t entry_cab_ = 0;
+  std::uint16_t entry_address_ = 0;
   char digits_[kMaxDigits] = {};
   std::size_t digit_count_ = 0;
-  bool entry_error_ = false;
+  const char* entry_error_ = nullptr;  // shown in place of the digits
   std::uint32_t last_key_ms_ = 0;
 };
 

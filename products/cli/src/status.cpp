@@ -15,8 +15,12 @@ char lever_letter(dnt::Direction d) {
 std::string cab_text(const dnt::CabView& c, char letter, bool selected) {
   std::string s(1, letter);
   if (selected) s += '*';
-  if (c.address == 0) return s + " ---";
-  s += ' ' + std::to_string(c.address);
+  if (c.unit_count == 0) return s + " ---";
+  for (std::size_t u = 0; u < c.unit_count; ++u) {
+    s += u == 0 ? ' ' : '+';
+    s += std::to_string(c.units[u].address);
+    if (c.units[u].reversed) s += 'r';
+  }
   if (!c.known) return s + " ?";
   s += c.forward ? " fwd " : " rev ";
   s += std::to_string(c.speed);
@@ -35,6 +39,7 @@ std::string cab_text(const dnt::CabView& c, char letter, bool selected) {
     }
   }
   if (c.emergency_stop) s += " STOP";
+  if (c.drift) s += " DRIFT";
   return s;
 }
 

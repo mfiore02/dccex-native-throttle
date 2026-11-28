@@ -153,19 +153,37 @@ Every button reports press and release, even where the behavior only uses one, s
 
 This section is the feature list. Each item becomes core tests, then CLI commands.
 
-== Cabs and locos
+== Cabs and trains
 
-- Each cab holds at most one loco address. A cab with no loco ignores speed, direction and function controls.
-- Assigning a loco to a cab sends `<t cab>` so the cab starts from the station's current speed, direction and functions rather than assuming zero.
+- Each cab drives at most one *train*: one loco, or several running as a consist (see Consists). A cab with no train ignores speed, direction and function controls.
+- Assigning a loco to a cab makes it a one-loco train and sends `<t cab>`, so the cab starts from the station's current speed, direction and functions rather than assuming zero.
 - Loco broadcasts update every cab holding that address, whichever client caused the change. The command station, not the throttle, is the source of truth.
 - The same loco may be on both cabs. Both then show the same state.
-- Reassigning or clearing a cab leaves its previous loco exactly as it was, running or not. This is how one throttle runs more trains than it has cabs: set a train going, swap in another, and come back to the first by assigning it again. Because assignment starts from the station's state, the cab picks up the loco at its current speed and direction.
+- Reassigning or clearing a cab leaves its previous train exactly as it was, running or not. This is how one throttle runs more trains than it has cabs: set a train going, swap in another, and come back to the first by assigning it again. Because assignment starts from the station's state, the cab picks up the train at its current speed and direction.
 
-== Recent locos
+== Consists
 
-- The throttle keeps a list of every loco assigned to a cab since it was switched on, most recently used first. Switching between trains is then a matter of picking from the list rather than retyping addresses.
-- Each entry shows the loco's latest state from broadcasts, including speed and direction, so the list also shows which trains are still running while they are not on a cab.
-- The list has a fixed capacity, 16 locos. When it is full, the least recently used loco that is not on a cab drops off.
+The throttle maintains consists itself, in the MVP: it sends every command for the train to each loco in it. Nothing is programmed into the decoders, so a consist can be built and broken up at any time without touching CVs.
+
+- A train has up to `kMaxUnits` locos, a compile-time constant, 10 to start. The first is the *lead*.
+- Each loco has a *facing*: the same way as the train, or reversed, for units coupled back to back.
+- Speed and direction go to every unit. A reversed unit is sent the opposite direction, so the whole train moves the same way. The rate limit applies to the train as a whole.
+- The direction lever, the cab's emergency stop and the layout emergency stop act on the whole train.
+- Function buttons and keypad function toggles go to the lead or to every unit, set per function (see Functions).
+- The cab shows the lead's state.
+- *Drift:* the throttle keeps each unit's state from broadcasts. If a unit stops matching what the train was last commanded, because another throttle drove it or the station stopped it, the cab shows a warning rather than leaving a silently split train.
+- Units are added only while the train is stopped, so a loco never lurches into a moving train. The new unit is sent the train's stopped state at once, which sets its direction.
+- Removing a unit leaves that loco as it was, like clearing a cab. Removing the lead makes the next unit the lead. Removing the last unit clears the cab.
+- A consist exists only on this throttle. If the throttle restarts, the units keep their last commands but are no longer grouped. Saving named consists in settings is post-MVP.
+- Consists rely on speed-matched decoders, as any consist does.
+
+#open[Post-MVP: advanced consists, programming CV19 so the decoders answer a shared consist address. They work from any throttle and survive restarts, at the cost of programming CVs and decoder support. A train could then be either a set of units or one consist address.]
+
+== Recent trains
+
+- The throttle keeps a list of every train driven from a cab since it was switched on, most recently used first: single locos and consists, with each consist's units and facings. Switching between trains is then a matter of picking from the list rather than retyping addresses or rebuilding consists.
+- Each entry shows the train's latest state from broadcasts, including speed and direction, so the list also shows which trains are still running while they are not on a cab.
+- The list has a fixed capacity, 16 trains. When it is full, the least recently used train that is not on a cab drops off.
 - The list is not saved; it starts empty at every power-on.
 
 == Speed
@@ -189,7 +207,8 @@ This section is the feature list. Each item becomes core tests, then CLI command
 - The MVP supports the standard function range, F0 to F28: the functions DCC sends in its regular function packets, which the command station keeps refreshing. F29 and above use a different DCC mechanism and come later.
 - Each button triggers one function, either momentary (on while held) or latching (toggles on press). Defaults: horn F2 momentary, bell F1 latching, F-A F0 (headlight) latching, F-B F3 latching.
 - Any function from F0 to F28 can be toggled from the keypad, for functions without a button.
-- Function state comes from broadcasts, so a latching button always toggles from the true current state.
+- Each function is routed either to the lead only or to every unit of a consist, set per function. The default is lead only, so horn, bell and lights come from the front of the train; something like a sound-mute function can be set to go to every unit. The routing is stored in settings.
+- Function state comes from broadcasts, so a latching button always toggles from the true current state. For a consist, the state shown is the lead's.
 
 #open[Whether the button assignments are one set for the whole throttle in the MVP, or stored per loco. Per-loco maps would come naturally with the JMRI roster, post-MVP.]
 
@@ -213,12 +232,14 @@ The keypad drives every action that is not a dedicated control. The four letter 
   inset: 5pt,
   [Action], [Keys], [Notes],
   [Assign a loco to a cab], [`A` address `#`], [`B` for cab B. Example: `A 4014 #`.],
-  [Assign a recent loco], [`A` `A` ... `#`], [Each further press of the cab's key steps through the recent list, most recent first, skipping locos already on that cab. `#` assigns the one shown. Typing a digit switches to address entry.],
+  [Assign a recent train], [`A` `A` ... `#`], [Each further press of the cab's key steps through the recent list, most recent first, skipping the train already on that cab. `#` assigns the one shown, consist and all. Typing a digit switches to address entry.],
   [Clear a cab], [`A` `#`], [`#` with nothing entered. The loco keeps running.],
   [Toggle a function], [`C` cab function `#`], [Example: `C A 5 #` toggles F5 on cab A's loco. Functions 0 to 28.],
+  [Add a unit to a consist], [`D 5` cab address `#` facing], [Facing is `1` for the same way as the train, `2` for reversed. The train must be stopped. Example: `D 5 A 4015 # 2`.],
+  [Remove a unit], [`D 6` cab address `#`], [The loco keeps running as it was.],
   [Track power on], [`D 1`], [Takes effect on the second key, no `#`.],
   [Track power off], [`D 0`], [],
-  [Program on the main], [`D 2` cab CV `#` value `#` `#`], [Writes a CV on the cab's loco while it is on the layout. The final `#` confirms; see below.],
+  [Program on the main], [`D 2` cab CV `#` value `#` `#`], [Writes a CV on the cab's loco, or a consist's lead, while it is on the layout. The final `#` confirms; see below.],
   [Read a CV], [`D 3 1` CV `#`], [Programming track.],
   [Write a CV], [`D 3 2` CV `#` value `#`], [Programming track.],
   [Read the address], [`D 3 3`], [Programming track.],
@@ -239,7 +260,7 @@ The keypad drives every action that is not a dedicated control. The four letter 
 
 === Future: on-screen menus with a navigation stick
 
-Worth exploring: a five-way navigation switch (up, down, left, right, press) alongside or instead of the keypad. Every action could then live in on-screen menus, chosen by moving a highlight, instead of in key sequences that have to be remembered. The recent locos list, function toggles and programming would all become lists to scroll through.
+Worth exploring: a five-way navigation switch (up, down, left, right, press) alongside or instead of the keypad. Every action could then live in on-screen menus, chosen by moving a highlight, instead of in key sequences that have to be remembered. The recent trains list, consist building, function toggles and programming would all become lists to scroll through.
 
 Two things keep this option open at little cost:
 
@@ -263,9 +284,9 @@ Two things keep this option open at little cost:
 
 The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
 
-- Per cab: assigned address or none, speed, direction, emergency stop, function states, programming-busy flag.
+- Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning; programming-busy flag.
 - Throttle: connection state, track power, command station version, the keypad prompt in progress, the last programming result or error.
-- The recent locos list, with each loco's latest speed and direction.
+- The recent trains list, with each train's latest speed and direction.
 - A change counter that increments whenever anything in the view changes.
 
 = CLI product

@@ -52,14 +52,14 @@ void Throttle::handle(const Input& input) noexcept {
 
 void Throttle::on_turn(std::size_t i, std::int16_t detents) noexcept {
   const CabView& c = cab(i);
-  if (c.address == 0 || !c.known || c.lever == Direction::Neutral) return;
+  if (c.unit_count == 0 || !c.known || c.lever == Direction::Neutral) return;
 
   int target = c.speed + detents;
   if (target < 0) target = 0;
   if (target > kMaxSpeed) target = kMaxSpeed;
   const auto speed = static_cast<std::uint8_t>(target);
 
-  // A moving loco keeps its direction until it stops, even if the lever
+  // A moving train keeps its direction until it stops, even if the lever
   // disagrees (possible right after assignment). From a stop, the lever decides.
   const bool forward = c.speed > 0 ? c.forward : c.lever == Direction::Forward;
   if (speed == c.speed && forward == c.forward) return;
@@ -72,7 +72,7 @@ void Throttle::on_lever(std::size_t i, Direction lever) noexcept {
     c.lever = lever;
     touch();
   }
-  if (c.address == 0 || !c.known) return;
+  if (c.unit_count == 0 || !c.known) return;
 
   if (lever == Direction::Neutral) {
     if (c.speed > 0) command_speed(i, 0, c.forward, /*immediate=*/true);
@@ -87,71 +87,147 @@ void Throttle::on_lever(std::size_t i, Direction lever) noexcept {
 void Throttle::on_key(char key) noexcept {
   last_key_ms_ = now_;
 
-  if (key == 'A' || key == 'B') {
-    entry_ = Entry::CabAddress;
+  // In a step that asks for a cab, A and B choose it.
+  if (entry_ == Entry::PickCab && (key == 'A' || key == 'B')) {
     entry_cab_ = key == 'A' ? 0 : 1;
-    digit_count_ = 0;
-    entry_error_ = false;
-    update_prompt();
+    start_entry(Entry::UnitAddress);
     return;
   }
-  if (key == 'C' || key == 'D') {  // their entries arrive in a later slice
+  // Otherwise a letter starts a new entry.
+  if (key == 'A' || key == 'B') {
+    entry_cab_ = key == 'A' ? 0 : 1;
+    start_entry(Entry::CabAddress);
+    return;
+  }
+  if (key == 'D') {
+    start_entry(Entry::Menu);
+    return;
+  }
+  if (key == 'C') {  // functions arrive in a later slice
     end_entry();
     return;
   }
-  if (entry_ == Entry::None) return;
 
+  switch (entry_) {
+    case Entry::None:
+      return;
+    case Entry::Menu:
+      if (key == '5' || key == '6') {
+        purpose_ = key == '5' ? Purpose::AddUnit : Purpose::RemoveUnit;
+        start_entry(Entry::PickCab);
+      } else if (key != '#') {
+        end_entry();  // '*', and menu items that arrive in later slices
+      }
+      return;
+    case Entry::PickCab:
+      if (key == '*') end_entry();
+      return;
+    case Entry::Facing:
+      if (key == '1' || key == '2') {
+        add_unit(entry_cab_, entry_address_, key == '2');
+        end_entry();
+      } else if (key == '*') {
+        end_entry();
+      }
+      return;
+    case Entry::CabAddress:
+    case Entry::UnitAddress:
+      on_digits_step(key);
+      return;
+  }
+}
+
+void Throttle::on_digits_step(char key) noexcept {
   if (key >= '0' && key <= '9') {
     if (digit_count_ < kMaxDigits) digits_[digit_count_++] = key;
-    entry_error_ = false;
+    entry_error_ = nullptr;
   } else if (key == '*') {
     if (digit_count_ == 0) {
       end_entry();
       return;
     }
     --digit_count_;
-    entry_error_ = false;
   } else if (key == '#') {
     if (digit_count_ == 0) {
-      assign(entry_cab_, 0);
-      end_entry();
+      if (entry_ == Entry::CabAddress) {  // A # clears the cab
+        assign(entry_cab_, 0);
+        end_entry();
+      }
       return;
     }
     std::uint32_t address = 0;
     for (std::size_t d = 0; d < digit_count_; ++d) {
       address = address * 10u + static_cast<std::uint32_t>(digits_[d] - '0');
     }
-    if (address >= 1 && address <= kMaxAddress) {
-      assign(entry_cab_, static_cast<std::uint16_t>(address));
-      end_entry();
+    digit_count_ = 0;
+    if (address < 1 || address > kMaxAddress) {
+      entry_error_ = "1 to 10239";
+    } else {
+      finish_address(static_cast<std::uint16_t>(address));
       return;
     }
-    entry_error_ = true;
-    digit_count_ = 0;
   }
   update_prompt();
 }
 
-void Throttle::end_entry() noexcept {
-  entry_ = Entry::None;
-  digit_count_ = 0;
-  entry_error_ = false;
+// An address was entered and is in range.
+void Throttle::finish_address(std::uint16_t address) noexcept {
+  if (entry_ == Entry::CabAddress) {
+    assign(entry_cab_, address);
+    end_entry();
+    return;
+  }
+  if (purpose_ == Purpose::AddUnit) {
+    entry_error_ = check_add(entry_cab_, address);
+    if (entry_error_ == nullptr) {
+      entry_address_ = address;
+      start_entry(Entry::Facing);
+      return;
+    }
+  } else if (remove_unit(entry_cab_, address)) {
+    end_entry();
+    return;
+  } else {
+    entry_error_ = "not in train";
+  }
   update_prompt();
 }
+
+void Throttle::start_entry(Entry entry) noexcept {
+  entry_ = entry;
+  digit_count_ = 0;
+  entry_error_ = nullptr;
+  update_prompt();
+}
+
+void Throttle::end_entry() noexcept { start_entry(Entry::None); }
 
 void Throttle::update_prompt() noexcept {
   char next[kPromptSize];
   std::size_t pos = 0;
   next[0] = '\0';
-  if (entry_ == Entry::CabAddress) {
-    append(next, sizeof next, pos, "Cab ");
-    append(next, sizeof next, pos, cab_letter(entry_cab_));
-    append(next, sizeof next, pos, " address: ");
-    if (entry_error_) {
-      append(next, sizeof next, pos, "1 to 10239");
-    } else {
-      for (std::size_t d = 0; d < digit_count_; ++d) append(next, sizeof next, pos, digits_[d]);
-    }
+  const auto put = [&](const char* text) { append(next, sizeof next, pos, text); };
+
+  switch (entry_) {
+    case Entry::None: break;
+    case Entry::Menu: put("Menu: "); break;
+    case Entry::PickCab:
+      put(purpose_ == Purpose::AddUnit ? "Add unit to cab: " : "Remove unit from cab: ");
+      break;
+    case Entry::Facing: put("Facing 1=same 2=rev"); break;
+    case Entry::CabAddress:
+    case Entry::UnitAddress:
+      put(entry_ == Entry::CabAddress ? "Cab "
+          : purpose_ == Purpose::AddUnit ? "Add to cab "
+                                         : "Remove from cab ");
+      append(next, sizeof next, pos, cab_letter(entry_cab_));
+      put(entry_ == Entry::CabAddress ? " address: " : ": ");
+      if (entry_error_ != nullptr) {
+        put(entry_error_);
+      } else {
+        for (std::size_t d = 0; d < digit_count_; ++d) append(next, sizeof next, pos, digits_[d]);
+      }
+      break;
   }
   if (!same_text(next, view_.prompt)) {
     for (std::size_t k = 0; k <= pos; ++k) view_.prompt[k] = next[k];
@@ -159,17 +235,83 @@ void Throttle::update_prompt() noexcept {
   }
 }
 
-// --- Locos ------------------------------------------------------------------------
+// --- Trains --------------------------------------------------------------------------
 
 void Throttle::assign(std::size_t i, std::uint16_t address) noexcept {
   CabView& c = cab(i);
   const Direction lever = c.lever;
   c = CabView{};
   c.lever = lever;
-  c.address = address;
+  if (address != 0) {
+    c.units[0].address = address;
+    c.unit_count = 1;
+  }
   control_[i] = CabControl{};
   touch();
   if (address != 0 && view_.connected) send_query(address);
+}
+
+// Why `address` cannot be added to cab i's train, or null if it can.
+const char* Throttle::check_add(std::size_t i, std::uint16_t address) const noexcept {
+  const CabView& c = view_.cabs[i];
+  if (c.unit_count == 0) return "no train";
+  if (!c.known) return "no state yet";
+  if (c.speed != 0) return "stop train first";
+  for (std::size_t u = 0; u < c.unit_count; ++u) {
+    if (c.units[u].address == address) return "already in train";
+  }
+  if (c.unit_count >= kMaxUnits) return "train full";
+  return nullptr;
+}
+
+void Throttle::add_unit(std::size_t i, std::uint16_t address, bool reversed) noexcept {
+  if (check_add(i, address) != nullptr) return;
+  CabView& c = cab(i);
+  const std::size_t u = c.unit_count;
+  c.units[u].address = address;
+  c.units[u].reversed = reversed;
+  c.unit_count = static_cast<std::uint8_t>(u + 1);
+  touch();
+  // The train is stopped: send the new unit the same, which sets its direction.
+  if (view_.connected) send_unit(i, u);
+}
+
+bool Throttle::remove_unit(std::size_t i, std::uint16_t address) noexcept {
+  CabView& c = cab(i);
+  CabControl& ctl = control_[i];
+  std::size_t found = c.unit_count;
+  for (std::size_t u = 0; u < c.unit_count; ++u) {
+    if (c.units[u].address == address) found = u;
+  }
+  if (found == c.unit_count) return false;
+
+  if (c.unit_count == 1) {
+    assign(i, 0);
+    return true;
+  }
+  for (std::size_t u = found; u + 1 < c.unit_count; ++u) {
+    c.units[u] = c.units[u + 1];
+    ctl.units[u] = ctl.units[u + 1];
+  }
+  c.unit_count = static_cast<std::uint8_t>(c.unit_count - 1);
+  c.units[c.unit_count] = Unit{};  // slots past the count stay default
+  ctl.units[c.unit_count] = UnitState{};
+
+  if (found == 0) {  // a new lead: show its state
+    const UnitState& lead = ctl.units[0];
+    c.known = lead.known;
+    c.speed = lead.speed;
+    c.forward = lead.loco_forward != c.units[0].reversed;
+    c.emergency_stop = lead.emergency_stop;
+    c.functions = lead.functions;
+    ctl.pending = false;
+    ctl.ref_speed = c.speed;
+    ctl.ref_forward = c.forward;
+    ctl.ref_emergency_stop = c.emergency_stop;
+  }
+  touch();
+  update_drift(i);
+  return true;
 }
 
 void Throttle::command_speed(std::size_t i, std::uint8_t speed, bool forward, bool immediate) noexcept {
@@ -180,10 +322,7 @@ void Throttle::command_speed(std::size_t i, std::uint8_t speed, bool forward, bo
   touch();
 
   CabControl& ctl = control_[i];
-  if (!view_.connected) {
-    ctl.pending = false;
-    return;
-  }
+  if (!view_.connected) return;
   if (immediate || !ctl.sent_any || now_ - ctl.last_sent_ms >= kSpeedIntervalMs) {
     send_speed(i);
     // A stop or reverse from the lever bypasses the rate limit and does not
@@ -194,20 +333,62 @@ void Throttle::command_speed(std::size_t i, std::uint8_t speed, bool forward, bo
   }
 }
 
+// Sends the train's speed and direction to every unit.
 void Throttle::send_speed(std::size_t i) noexcept {
   const CabView& c = cab(i);
+  CabControl& ctl = control_[i];
+  for (std::size_t u = 0; u < c.unit_count; ++u) send_unit(i, u);
+  ctl.pending = false;
+  ctl.sent_any = true;
+  ctl.last_sent_ms = now_;
+  ctl.ref_speed = c.speed;
+  ctl.ref_forward = c.forward;
+  ctl.ref_emergency_stop = false;
+  if (update_drift(i)) touch();
+}
+
+// Sends the train's speed and direction to one unit, facing applied, and
+// records that as the unit's expected state.
+void Throttle::send_unit(std::size_t i, std::size_t u) noexcept {
+  const CabView& c = cab(i);
+  const bool loco_forward = c.forward != c.units[u].reversed;
   char buf[dccex::kMaxCommandSize];
-  const dccex::Encoded r = dccex::encode::throttle(buf, c.address, c.speed, c.forward);
+  const dccex::Encoded r = dccex::encode::throttle(buf, c.units[u].address, c.speed, loco_forward);
   if (r.ok()) send_(send_ctx_, buf, r.length);
-  control_[i].pending = false;
-  control_[i].sent_any = true;
-  control_[i].last_sent_ms = now_;
+
+  UnitState& us = control_[i].units[u];
+  us.known = true;
+  us.speed = c.speed;
+  us.loco_forward = loco_forward;
+  us.emergency_stop = false;
 }
 
 void Throttle::send_query(std::uint16_t address) noexcept {
   char buf[dccex::kMaxCommandSize];
   const dccex::Encoded r = dccex::encode::query_loco(buf, address);
   if (r.ok()) send_(send_ctx_, buf, r.length);
+}
+
+// Recomputes cab i's drift flag. Returns true if it changed.
+bool Throttle::update_drift(std::size_t i) noexcept {
+  CabView& c = cab(i);
+  const CabControl& ctl = control_[i];
+  bool drift = false;
+  for (std::size_t u = 1; u < c.unit_count; ++u) {
+    const UnitState& us = ctl.units[u];
+    if (!us.known) continue;
+    if (us.emergency_stop != ctl.ref_emergency_stop) {
+      drift = true;
+    } else if (!ctl.ref_emergency_stop) {
+      const bool expected_forward = ctl.ref_forward != c.units[u].reversed;
+      if (us.speed != ctl.ref_speed || (ctl.ref_speed > 0 && us.loco_forward != expected_forward)) {
+        drift = true;
+      }
+    }
+  }
+  if (drift == c.drift) return false;
+  c.drift = drift;
+  return true;
 }
 
 // --- Station ------------------------------------------------------------------------
@@ -223,36 +404,57 @@ void Throttle::on_message_thunk(void* self, dccex::StringView message) noexcept 
 void Throttle::on_message(dccex::StringView message) noexcept {
   const dccex::Event e = dccex::decode(message);
   if (e.type != dccex::EventType::Loco) return;
-
   const dccex::LocoState& loco = e.loco;
+
   for (std::size_t i = 0; i < kCabCount; ++i) {
     CabView& c = cab(i);
-    if (c.address != loco.cab) continue;
+    CabControl& ctl = control_[i];
+    bool changed = false;
 
-    CabView next = c;
-    next.known = true;
-    next.functions = loco.functions;
-    next.emergency_stop = loco.emergency_stop;
-    // A pending local change is newer than what the station is echoing,
-    // unless the station reports an emergency stop, which always wins.
-    if (!control_[i].pending || loco.emergency_stop) {
-      next.speed = loco.speed;
-      next.forward = loco.forward;
-      control_[i].pending = false;
+    for (std::size_t u = 0; u < c.unit_count; ++u) {
+      if (c.units[u].address != loco.cab) continue;
+      UnitState& us = ctl.units[u];
+      us.known = true;
+      us.speed = loco.speed;
+      us.loco_forward = loco.forward;
+      us.emergency_stop = loco.emergency_stop;
+      us.functions = loco.functions;
+      if (u != 0) continue;
+
+      // The lead sets what the cab shows.
+      CabView next = c;
+      next.known = true;
+      next.functions = loco.functions;
+      next.emergency_stop = loco.emergency_stop;
+      // A pending local change is newer than what the station is echoing,
+      // unless the station reports an emergency stop, which always wins.
+      if (!ctl.pending || loco.emergency_stop) {
+        next.speed = loco.speed;
+        next.forward = loco.forward != c.units[0].reversed;
+        ctl.pending = false;
+        ctl.ref_speed = next.speed;
+        ctl.ref_forward = next.forward;
+        ctl.ref_emergency_stop = loco.emergency_stop;
+      }
+      if (next.known != c.known || next.functions != c.functions ||
+          next.emergency_stop != c.emergency_stop || next.speed != c.speed ||
+          next.forward != c.forward) {
+        c = next;
+        changed = true;
+      }
     }
 
-    if (next.known != c.known || next.functions != c.functions ||
-        next.emergency_stop != c.emergency_stop || next.speed != c.speed ||
-        next.forward != c.forward) {
-      c = next;
-      touch();
-    }
+    if (update_drift(i)) changed = true;
+    if (changed) touch();
   }
 }
 
 void Throttle::set_connected(bool connected) noexcept {
   framer_.reset();
-  for (auto& ctl : control_) ctl = CabControl{};
+  for (auto& ctl : control_) {
+    ctl.pending = false;
+    ctl.sent_any = false;
+  }
   if (view_.connected != connected) {
     view_.connected = connected;
     touch();
@@ -263,12 +465,17 @@ void Throttle::set_connected(bool connected) noexcept {
   const dccex::Encoded r = dccex::encode::status(buf);
   if (r.ok()) send_(send_ctx_, buf, r.length);
 
+  // One query per distinct address on either cab.
   for (std::size_t i = 0; i < kCabCount; ++i) {
-    const std::uint16_t address = cab(i).address;
-    if (address == 0) continue;
-    bool asked = false;
-    for (std::size_t j = 0; j < i; ++j) asked = asked || cab(j).address == address;
-    if (!asked) send_query(address);
+    for (std::size_t u = 0; u < cab(i).unit_count; ++u) {
+      const std::uint16_t address = cab(i).units[u].address;
+      bool asked = false;
+      for (std::size_t j = 0; j <= i && !asked; ++j) {
+        const std::size_t limit = j == i ? u : cab(j).unit_count;
+        for (std::size_t v = 0; v < limit; ++v) asked = asked || cab(j).units[v].address == address;
+      }
+      if (!asked) send_query(address);
+    }
   }
 }
 

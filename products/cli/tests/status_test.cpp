@@ -28,7 +28,8 @@ TEST_CASE("the selected cab is marked in live mode") {
 
 TEST_CASE("a loco whose state is not yet known") {
   auto v = view();
-  v.cabs[0].address = 4014;
+  v.cabs[0].units[0].address = 4014;
+  v.cabs[0].unit_count = 1;
   CHECK(format_status(v, Cab::A, false) == "A 4014 ? | B --- | offline");
 }
 
@@ -36,12 +37,14 @@ TEST_CASE("a known loco shows direction, speed and lever") {
   auto v = view();
   v.connected = true;
   auto& a = v.cabs[0];
-  a.address = 4014;
+  a.units[0].address = 4014;
+  a.unit_count = 1;
   a.known = true;
   a.speed = 12;
   a.forward = true;
   auto& b = v.cabs[1];
-  b.address = 3;
+  b.units[0].address = 3;
+  b.unit_count = 1;
   b.known = true;
   b.forward = false;
   b.lever = Direction::Reverse;
@@ -53,7 +56,8 @@ TEST_CASE("a known loco shows direction, speed and lever") {
 TEST_CASE("functions that are on are listed") {
   auto v = view();
   auto& a = v.cabs[0];
-  a.address = 3;
+  a.units[0].address = 3;
+  a.unit_count = 1;
   a.known = true;
   a.functions = 517;  // F0, F2, F9
   CHECK(format_status(v, Cab::A, false) == "A 3 fwd 0 [F] fn 0,2,9 | B --- | offline");
@@ -62,7 +66,8 @@ TEST_CASE("functions that are on are listed") {
 TEST_CASE("an emergency stop is shown") {
   auto v = view();
   auto& a = v.cabs[0];
-  a.address = 3;
+  a.units[0].address = 3;
+  a.unit_count = 1;
   a.known = true;
   a.emergency_stop = true;
   CHECK(format_status(v, Cab::A, false) == "A 3 fwd 0 [F] STOP | B --- | offline");
@@ -73,6 +78,31 @@ TEST_CASE("the keypad prompt is appended") {
   v.connected = true;
   std::strcpy(v.prompt, "Cab A address: 40");
   CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online | Cab A address: 40");
+}
+
+TEST_CASE("a train lists its units, reversed ones marked") {
+  auto v = view();
+  auto& c = v.cabs[0];
+  c.units[0].address = 3;
+  c.units[1] = dnt::Unit{4015, true};
+  c.units[2] = dnt::Unit{22, false};
+  c.unit_count = 3;
+  CHECK(format_status(v, Cab::A, false) == "A 3+4015r+22 ? | B --- | offline");
+  c.known = true;
+  c.lever = Direction::Forward;
+  CHECK(format_status(v, Cab::A, false) == "A 3+4015r+22 fwd 0 [F] | B --- | offline");
+}
+
+TEST_CASE("drift is shown") {
+  auto v = view();
+  auto& c = v.cabs[0];
+  c.units[0].address = 3;
+  c.units[1] = dnt::Unit{4015, true};
+  c.unit_count = 2;
+  c.known = true;
+  c.lever = Direction::Forward;
+  c.drift = true;
+  CHECK(format_status(v, Cab::A, false) == "A 3+4015r fwd 0 [F] DRIFT | B --- | offline");
 }
 
 }  // TEST_SUITE
