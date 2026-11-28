@@ -198,24 +198,48 @@ This section is the feature list. Each item becomes core tests, then CLI command
 - Each cab can also stop just its own loco: pressing that cab's encoder button sends an emergency stop for that loco alone, `<t cab -1 dir>`, on press, with no hold time. Power and every other train are left alone.
 - A loco stopped this way resumes when its encoder is next turned up from 0. Bringing a train to a normal stop is done by turning the encoder down.
 
-== Keypad and menus
+== Keypad
 
-The keypad drives every action that is not a dedicated control.
+The keypad drives every action that is not a dedicated control. The four letter keys start entries: `A` and `B` for the cabs, `C` for functions, `D` for the menu.
 
-- *Assign a loco:* `A` or `B`, then the address digits, then `#`. `*` cancels at any point. Example: `A 4 0 1 4 #`.
-- *Track power:* `D`, then `1` for on or `0` for off.
-- *Programming:* `C` enters programming mode (below).
-- *Recent locos:* a way to pick a loco from the recent list for a cab, without typing its address.
-- The prompt being entered is part of the view, so the display can show it.
+=== Entries
 
-#open[Exact menu grammar, and whether power needs a confirmation step. The CLI is the place to try alternatives.]
+#table(
+  columns: (auto, auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Action], [Keys], [Notes],
+  [Assign a loco to a cab], [`A` address `#`], [`B` for cab B. Example: `A 4014 #`.],
+  [Assign a recent loco], [`A` `A` ... `#`], [Each further press of the cab's key steps through the recent list, most recent first, skipping locos already on that cab. `#` assigns the one shown. Typing a digit switches to address entry.],
+  [Clear a cab], [`A` `#`], [`#` with nothing entered. The loco keeps running.],
+  [Toggle a function], [`C` cab function `#`], [Example: `C A 5 #` toggles F5 on cab A's loco. Functions 0 to 28.],
+  [Track power on], [`D 1`], [Takes effect on the second key, no `#`.],
+  [Track power off], [`D 0`], [],
+  [Program on the main], [`D 2` cab CV `#` value `#` `#`], [Writes a CV on the cab's loco while it is on the layout. The final `#` confirms; see below.],
+  [Read a CV], [`D 3 1` CV `#`], [Programming track.],
+  [Write a CV], [`D 3 2` CV `#` value `#`], [Programming track.],
+  [Read the address], [`D 3 3`], [Programming track.],
+  [Write the address], [`D 3 4` address `#`], [Programming track. Short or long is chosen by the command station from the value.],
+)
+
+=== Rules
+
+- *Confirmation:* only programming on the main asks for it. After the value, the display shows what will be written and to which loco, for example "Write CV 3 = 10 to 4014?"; `#` sends it, `*` abandons it. Writing on the main reaches whatever loco has that address, with no read-back, so one deliberate extra key is worth it there. Nothing else confirms.
+- *Correcting:* `*` deletes the last digit typed. `*` with nothing typed in the current step abandons the whole entry.
+- *Starting over:* a letter key that the current step does not expect abandons the entry and starts a new one with that key. In steps that ask for a cab, `A` and `B` choose the cab instead.
+- *Out of range:* a number outside its range (address 1 to 10239, function 0 to 28, CV 1 to 1024, value 0 to 255) is refused when `#` is pressed. The display says why, and the step stays open with its digits cleared.
+- *Timeout:* an entry with no key pressed for 10 seconds is abandoned.
+- *Never blocking:* encoders, buttons, direction toggles and the emergency stops keep working while an entry is in progress.
+- *Prompt:* the entry in progress and what the next key should be are part of the view, for example "Cab A address: 40\_" or "CV number:", so the display always shows what is expected.
+
+#open[Review this grammar in the CLI before building it on hardware: key choices, the recent-list gesture, and the 10-second timeout.]
 
 == Programming
 
-- *On the main*, for a cab's loco: enter CV number and value; the core sends `<w cab cv value>`. There is no reply to show, only that it was sent.
-- *On the programming track*: read a CV, write a CV, read the address, write the address.
+- *On the main*, for a cab's loco: enter CV number and value, confirm, and the core sends `<w cab cv value>`. There is no reply to show, only that it was sent.
+- *On the programming track*: read a CV, write a CV, read the address, write the address. No confirmation.
 - One programming-track operation at a time, as the command station requires. The core shows "busy" until the reply, `<X>`, or a timeout.
-- Results are shown in the view until dismissed.
+- Results are shown in the view until the next key is pressed.
 
 == Connection
 
@@ -299,6 +323,6 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   inset: 5pt,
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
-  [Menus], [Keypad grammar and confirmation steps.],
+  [Keypad], [Review the prototype grammar in the CLI.],
   [Button assignments], [One set for the whole throttle, or per loco.],
 )
