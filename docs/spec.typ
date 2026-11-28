@@ -16,7 +16,7 @@
 #align(center)[
   #text(size: 20pt, weight: "bold")[dccex-native-throttle]
   #v(-6pt)
-  #text(size: 12pt)[A two-train handheld throttle for DCC-EX, and the shared core it is built on]
+  #text(size: 12pt)[A handheld throttle for DCC-EX, and the shared core it is built on]
   #v(2pt)
   #text(size: 10pt, fill: luma(90))[Specification · Draft 0.1 · 27 November 2026]
 ]
@@ -26,7 +26,9 @@
 
 = Purpose and scope
 
-This repository builds a WiFi handheld throttle that controls two trains at once on a DCC-EX layout, speaking the DCC-EX native protocol through `libdccex`. It holds everything for the throttle: the behavior, the firmware, the electronics and the enclosure.
+This repository builds a WiFi handheld throttle for DCC-EX layouts, speaking the DCC-EX native protocol through `libdccex`. It holds everything for the throttle: the behavior, the firmware, the electronics and the enclosure.
+
+The throttle has physical controls for two trains at once, one set per *cab*. It is not limited to two trains: a loco can be swapped out of a cab and keeps running, so one throttle can run more trains than it has cabs, taking direct control of any of them by assigning it to a cab again.
 
 The behavior lives in a *core* that knows nothing about hardware. Several *products* are built from the same core:
 
@@ -35,11 +37,15 @@ The behavior lives in a *core* that knows nothing about hardware. Several *produ
 
 A feature is done when it works in the core and is reachable from the CLI. The Pico product then only has to map real controls onto the same core inputs.
 
-== Out of scope
+== MVP and later versions
 
-- The DCC-EX protocol itself. That is `libdccex`, a separate repository.
-- Running the layout: routes, turnouts, signals, automation.
-- The WiThrottle protocol.
+The MVP is everything in the Behavior section that is not marked post-MVP. These are planned for later versions of the core:
+
+- Layout control: turnouts, routes, signals and automation.
+- The WiThrottle protocol, for command stations and servers that do not speak DCC-EX native, through a protocol library alongside `libdccex`.
+- The items marked post-MVP in the Behavior section.
+
+The DCC-EX protocol itself stays in `libdccex`, a separate repository; the core only uses it.
 
 = Repository layout
 
@@ -150,17 +156,18 @@ This section is the feature list. Each item becomes core tests, then CLI command
 - Assigning a loco to a cab sends `<t cab>` so the cab starts from the station's current speed, direction and functions rather than assuming zero.
 - Loco broadcasts update every cab holding that address, whichever client caused the change. The command station, not the throttle, is the source of truth.
 - The same loco may be on both cabs. Both then show the same state.
+- Reassigning or clearing a cab leaves its previous loco exactly as it was, running or not. This is how one throttle runs more trains than it has cabs: set a train going, swap in another, and come back to the first by assigning it again. Because assignment starts from the station's state, the cab picks up the loco at its current speed and direction.
 
-#open[What happens to a loco when its cab is reassigned or cleared while it is moving: leave it running, stop it, or refuse until it is stopped?]
+#open[A list of locos this throttle has driven, for quick recall and to see which are still moving: in the MVP, or post-MVP?]
 
 == Speed
 
-- Encoder detents change the commanded speed, clamped to 0 to 126.
-- Acceleration: slow turning moves one step per detent; fast turning moves more. The rate comes from detent timing, which is why `tick()` and timestamps matter.
-- Pushing the encoder sets speed 0.
+- Encoder detents change the commanded speed, one step per detent, clamped to 0 to 126.
+- Post-MVP, acceleration: slow turning moves one step per detent, fast turning moves more. The rate comes from detent timing, which is why the core takes the time through `tick()` from the start.
+- The encoder button stops that cab's loco; see Emergency stop.
 - Speed commands are sent at most every 50 ms per cab while the encoder moves, always ending with the final value, so a fast spin does not flood the link.
 
-#open[Acceleration curve: thresholds and multipliers. To be tuned in the CLI first, then on real encoders.]
+#open[Post-MVP: the acceleration curve, its thresholds and multipliers. To be tuned in the CLI first, then on real encoders.]
 
 == Direction
 
@@ -177,10 +184,12 @@ This section is the feature list. Each item becomes core tests, then CLI command
 
 == Emergency stop
 
-- The emergency stop button sends `<!>`, stopping every loco on the layout.
-- Both cabs show the stop. Each resumes when its encoder is next turned up from 0.
+- The emergency stop button stops the whole layout: it sends `<!>`, setting every loco to emergency stop, then `<0>`, turning off track power.
+- Sending `<!>` first matters: when power comes back on, every loco is still commanded to stop, so nothing moves until someone turns it up.
+- Power stays off until it is turned on again from the keypad. Both cabs show the stop; each resumes when its encoder is next turned up from 0.
+- Each cab can also stop just its own loco with the encoder button, leaving power and every other train alone.
 
-#open[Should a long press, or a cab-specific gesture, stop only that cab's loco with `<t cab -1 dir>`?]
+#decision[A short press of the encoder button sets that loco's speed to 0, so it slows according to the decoder's momentum settings. A long press, held for one second, sends an emergency stop for that loco alone, `<t cab -1 dir>`, which stops it at once.]
 
 == Keypad and menus
 
@@ -280,9 +289,9 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   stroke: 0.5pt + luma(200),
   inset: 5pt,
   [Topic], [Question],
-  [Reassigning a moving loco], [Leave it running, stop it, or refuse?],
-  [Acceleration], [Curve and thresholds for encoder acceleration.],
-  [Per-cab stop], [A gesture for stopping one loco without stopping the layout?],
+  [Loco list], [A list of locos driven, for recall and to see which are moving: MVP or post-MVP?],
+  [Per-cab stop], [Confirm the proposed short press for stop and long press for emergency stop, and the one-second threshold.],
+  [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Menus], [Keypad grammar and confirmation steps.],
   [Roster], [When to add the JMRI roster as a source of loco names and function maps.],
   [Settings], [How many locos' function maps to keep.],

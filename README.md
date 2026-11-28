@@ -1,7 +1,8 @@
 # dccex-native-throttle
 
-A two-train WiFi handheld throttle for [DCC-EX](https://dcc-ex.com) layouts, speaking the DCC-EX
-native protocol through [libdccex](https://github.com/mfiore02/libdccex).
+A WiFi handheld throttle for [DCC-EX](https://dcc-ex.com) layouts, speaking the DCC-EX native
+protocol through [libdccex](https://github.com/mfiore02/libdccex). It has physical controls for two
+trains at once, and can run more by swapping locos in and out of its two cabs.
 
 The throttle's behavior lives in a hardware-independent **core**. Several **products** are built
 from it:
