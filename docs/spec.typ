@@ -275,21 +275,24 @@ The view is the complete description of what the display shows. The CLI prints i
 
 == Commands
 
-Commands map one to one onto core inputs, so anything done in the CLI is something the physical throttle can do.
+Throttle commands produce exactly the core input events the physical controls produce, so anything done in the CLI is something the throttle can do, and nothing more. Cabs are `a` and `b`.
 
 #table(
-  columns: (auto, 1fr),
+  columns: (auto, auto, 1fr),
   stroke: 0.5pt + luma(200),
   inset: 5pt,
-  [Command], [Core input],
-  [`enc a +3`, `enc b -1`], [Encoder turn, in detents],
-  [`push a`, `release a`], [Encoder button],
-  [`dir a fwd`, `dir a n`, `dir a rev`], [Direction toggle],
-  [`press horn a`, `release horn a`], [Horn; likewise `bell`, `fa`, `fb`],
-  [`tap horn a`], [Press then release],
-  [`estop`], [Emergency stop button],
-  [`key A4014#`], [A sequence of keypad keys],
+  [Command], [Control], [Effect (see Behavior)],
+  [`turn a +3`, `turn b -1`], [Speed encoder], [Speed up or down one step per detent.],
+  [`dir a fwd`, `dir a n`, `dir a rev`], [Direction toggle], [Forward, neutral, reverse.],
+  [`press enc a`], [Encoder button], [Emergency stop for cab A's loco only.],
+  [`press horn a`, `release horn a`], [Horn], [F2 by default, sounding while held.],
+  [`press bell a`], [Bell], [Toggles F1 by default.],
+  [`press fa a`, `press fb a`], [Function buttons], [Toggle F0 and F3 by default.],
+  [`press estop`], [Emergency stop], [Stops every loco and turns track power off.],
+  [`key A 4014 #`], [Keypad], [Keys in order; spaces are ignored, so `key A4014#` is the same. Follows the keypad grammar.],
 )
+
+Every button takes `press`, `release`, or `tap`, which is a press followed by a release. Every press should be followed by a release, as on the real controls; the core relies on releases for momentary functions such as the horn.
 
 Development helpers, not throttle features:
 
@@ -298,13 +301,17 @@ Development helpers, not throttle features:
   stroke: 0.5pt + luma(200),
   inset: 5pt,
   [Command], [Effect],
-  [`view`], [Print the full view],
-  [`raw <...>`], [Send a native command directly, bypassing the core],
-  [`log on`, `log off`], [Show every message sent and received],
-  [`wait 500`], [Pause, for scripts],
+  [`connect host port`, `disconnect`], [Open or close the connection to the command station or JMRI, to exercise connection loss and resynchronization.],
+  [`view`], [Print the full view.],
+  [`raw <...>`], [Send a native command directly, bypassing the core.],
+  [`log on`, `log off`], [Show every message sent and received.],
+  [`wait 500`], [Pause for the given milliseconds, for scripts.],
+  [`quit`], [Exit.],
 )
 
 The view is printed as a status line whenever it changes. Commands can come from a file or a pipe, so scripted sessions double as integration tests.
+
+If the navigation stick is adopted, `nav up`, `nav down`, `nav left`, `nav right` and `nav select` will drive it the same way.
 
 = Pico product
 
