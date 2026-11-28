@@ -22,4 +22,6 @@ Design. See the specification in [`docs/spec.typ`](docs/spec.typ); build the PDF
 
 ## License
 
-Software: MIT. See [LICENSE](LICENSE). The license for hardware design files is still to be decided.
+- Software (`core/`, `products/`, `tools/`): MIT. See [LICENSE](LICENSE).
+- Hardware design files (`hardware/`, `cad/`): CERN-OHL-P-2.0, the permissive CERN Open Hardware
+  Licence. See [LICENSE-HARDWARE](LICENSE-HARDWARE).

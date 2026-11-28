@@ -43,6 +43,7 @@ The MVP is everything in the Behavior section that is not marked post-MVP. These
 
 - Layout control: turnouts, routes, signals and automation.
 - The WiThrottle protocol, for command stations and servers that do not speak DCC-EX native, through a protocol library alongside `libdccex`.
+- The JMRI roster as a source of loco names and function labels, through JMRI's JSON interface.
 - The items marked post-MVP in the Behavior section.
 
 The DCC-EX protocol itself stays in `libdccex`, a separate repository; the core only uses it.
@@ -62,6 +63,8 @@ docs/             this specification
 ```
 
 `libdccex` is pulled in by CMake `FetchContent`, pinned to a tag.
+
+Licensing: software (`core/`, `products/`, `tools/`) is MIT, in `LICENSE`. Hardware design files (`hardware/`, `cad/`) are CERN-OHL-P-2.0, the permissive CERN Open Hardware Licence and the hardware counterpart of MIT, in `LICENSE-HARDWARE`.
 
 = Architecture
 
@@ -158,13 +161,18 @@ This section is the feature list. Each item becomes core tests, then CLI command
 - The same loco may be on both cabs. Both then show the same state.
 - Reassigning or clearing a cab leaves its previous loco exactly as it was, running or not. This is how one throttle runs more trains than it has cabs: set a train going, swap in another, and come back to the first by assigning it again. Because assignment starts from the station's state, the cab picks up the loco at its current speed and direction.
 
-#open[A list of locos this throttle has driven, for quick recall and to see which are still moving: in the MVP, or post-MVP?]
+== Recent locos
+
+- The throttle keeps a list of every loco assigned to a cab since it was switched on, most recently used first. Switching between trains is then a matter of picking from the list rather than retyping addresses.
+- Each entry shows the loco's latest state from broadcasts, including speed and direction, so the list also shows which trains are still running while they are not on a cab.
+- The list has a fixed capacity, 16 locos. When it is full, the least recently used loco that is not on a cab drops off.
+- The list is not saved; it starts empty at every power-on.
 
 == Speed
 
 - Encoder detents change the commanded speed, one step per detent, clamped to 0 to 126.
 - Post-MVP, acceleration: slow turning moves one step per detent, fast turning moves more. The rate comes from detent timing, which is why the core takes the time through `tick()` from the start.
-- The encoder button stops that cab's loco; see Emergency stop.
+- The encoder button is an emergency stop for that cab's loco; see Emergency stop.
 - Speed commands are sent at most every 50 ms per cab while the encoder moves, always ending with the final value, so a fast spin does not flood the link.
 
 #open[Post-MVP: the acceleration curve, its thresholds and multipliers. To be tuned in the CLI first, then on real encoders.]
@@ -175,21 +183,20 @@ This section is the feature list. Each item becomes core tests, then CLI command
 
 == Functions
 
-- Each loco has a function map: which DCC function the horn, bell, F-A and F-B buttons trigger, and whether each is momentary (on while held) or latching (toggles on press).
-- Default map: horn F2 momentary, bell F1 latching, F-A F0 (headlight) latching, F-B F3 latching.
+- The MVP supports the standard function range, F0 to F28: the functions DCC sends in its regular function packets, which the command station keeps refreshing. F29 and above use a different DCC mechanism and come later.
+- Each button triggers one function, either momentary (on while held) or latching (toggles on press). Defaults: horn F2 momentary, bell F1 latching, F-A F0 (headlight) latching, F-B F3 latching.
+- Any function from F0 to F28 can be toggled from the keypad, for functions without a button.
 - Function state comes from broadcasts, so a latching button always toggles from the true current state.
-- Maps are stored per address in settings, with room for a fixed number of locos.
 
-#open[Later: import names and maps from the JMRI roster through JMRI's JSON interface.]
+#open[Whether the button assignments are one set for the whole throttle in the MVP, or stored per loco. Per-loco maps would come naturally with the JMRI roster, post-MVP.]
 
 == Emergency stop
 
 - The emergency stop button stops the whole layout: it sends `<!>`, setting every loco to emergency stop, then `<0>`, turning off track power.
 - Sending `<!>` first matters: when power comes back on, every loco is still commanded to stop, so nothing moves until someone turns it up.
 - Power stays off until it is turned on again from the keypad. Both cabs show the stop; each resumes when its encoder is next turned up from 0.
-- Each cab can also stop just its own loco with the encoder button, leaving power and every other train alone.
-
-#decision[A short press of the encoder button sets that loco's speed to 0, so it slows according to the decoder's momentum settings. A long press, held for one second, sends an emergency stop for that loco alone, `<t cab -1 dir>`, which stops it at once.]
+- Each cab can also stop just its own loco: pressing that cab's encoder button sends an emergency stop for that loco alone, `<t cab -1 dir>`, on press, with no hold time. Power and every other train are left alone.
+- A loco stopped this way resumes when its encoder is next turned up from 0. Bringing a train to a normal stop is done by turning the encoder down.
 
 == Keypad and menus
 
@@ -198,6 +205,7 @@ The keypad drives every action that is not a dedicated control.
 - *Assign a loco:* `A` or `B`, then the address digits, then `#`. `*` cancels at any point. Example: `A 4 0 1 4 #`.
 - *Track power:* `D`, then `1` for on or `0` for off.
 - *Programming:* `C` enters programming mode (below).
+- *Recent locos:* a way to pick a loco from the recent list for a cab, without typing its address.
 - The prompt being entered is part of the view, so the display can show it.
 
 #open[Exact menu grammar, and whether power needs a confirmation step. The CLI is the place to try alternatives.]
@@ -221,6 +229,7 @@ The view is the complete description of what the display shows. The CLI prints i
 
 - Per cab: assigned address or none, speed, direction, emergency stop, function states, programming-busy flag.
 - Throttle: connection state, track power, command station version, the keypad prompt in progress, the last programming result or error.
+- The recent locos list, with each loco's latest speed and direction.
 - A change counter that increments whenever anything in the view changes.
 
 = CLI product
@@ -289,11 +298,7 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   stroke: 0.5pt + luma(200),
   inset: 5pt,
   [Topic], [Question],
-  [Loco list], [A list of locos driven, for recall and to see which are moving: MVP or post-MVP?],
-  [Per-cab stop], [Confirm the proposed short press for stop and long press for emergency stop, and the one-second threshold.],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Menus], [Keypad grammar and confirmation steps.],
-  [Roster], [When to add the JMRI roster as a source of loco names and function maps.],
-  [Settings], [How many locos' function maps to keep.],
-  [Hardware license], [MIT suits the software; the KiCad and FreeCAD files may want an open hardware license such as CERN-OHL.],
+  [Button assignments], [One set for the whole throttle, or per loco.],
 )
