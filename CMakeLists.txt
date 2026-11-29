@@ -38,7 +38,16 @@ endif()
 
 add_subdirectory(core)
 
-# The CLI needs a POSIX terminal and sockets.
-if(UNIX)
+# The desktop CLI needs a POSIX terminal and sockets (Linux, macOS). It is
+# on by default for host builds and off when cross-compiling for a board.
+set(DNT_CLI_DEFAULT OFF)
+if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+  set(DNT_CLI_DEFAULT ON)
+endif()
+option(DNT_BUILD_CLI "Build the desktop CLI (products/cli)" ${DNT_CLI_DEFAULT})
+if(DNT_BUILD_CLI)
+  if(NOT UNIX)
+    message(FATAL_ERROR "DNT_BUILD_CLI needs a POSIX system (Linux or macOS)")
+  endif()
   add_subdirectory(products/cli)
 endif()

@@ -1,5 +1,7 @@
 #include "status.hpp"
 
+#include <cstddef>
+
 namespace cli {
 namespace {
 

@@ -21,7 +21,19 @@ with [Typst](https://typst.app): `typst compile docs/spec.typ`.
 
 ## Building and testing
 
-Requires CMake 3.21+ and a C++17 compiler. libdccex and doctest are fetched automatically.
+Requires CMake 3.21+ and a C++17 compiler: GCC or Clang on Linux, or Apple clang (Xcode
+Command Line Tools) on macOS. libdccex and doctest are fetched automatically.
+
+The `native` preset builds the core, the desktop CLI and all tests for the machine you're on:
+
+```sh
+cmake --preset native
+cmake --build --preset native
+ctest --preset native
+```
+
+`native-asan` is the same with AddressSanitizer and UndefinedBehaviorSanitizer, in
+`build/native-asan`. Without presets, the plain form still works:
 
 ```sh
 cmake -S . -B build
@@ -29,13 +41,23 @@ cmake --build build
 ctest --test-dir build
 ```
 
+Options:
+
+| Option | Default | |
+|---|---|---|
+| `DNT_BUILD_CLI` | on for Linux and macOS host builds, off when cross-compiling | the desktop CLI |
+| `DNT_BUILD_TESTS` | on when this is the top-level project | tests and design-rule checks |
+| `DNT_WERROR` | on when this is the top-level project | warnings are errors |
+| `DNT_MAX_UNITS` | 10 | most locos in one consist (1 to 255) |
+
 To build against a local libdccex checkout instead of the pinned commit, add
-`-DFETCHCONTENT_SOURCE_DIR_LIBDCCEX=../libdccex` to the first command.
+`-DFETCHCONTENT_SOURCE_DIR_LIBDCCEX=../libdccex` to the configure command. For personal presets
+(say, one that does that), put them in `CMakeUserPresets.json`, which git ignores.
 
 ## Running the CLI
 
 ```sh
-./build/products/cli/dnt-cli --host <jmri-or-command-station> --port <port>
+./build/native/products/cli/dnt-cli --host <jmri-or-command-station> --port <port>
 ```
 
 With JMRI, enable the DCC++ over TCP server (DCC-EX menu) and use its port. The CLI reconnects on
@@ -64,7 +86,7 @@ Without a terminal, the CLI reads typed commands from standard input, one per li
 sessions scriptable:
 
 ```sh
-printf 'wait 300\nkey A3#\nwait 200\nturn a +5\nwait 200\nquit\n' | ./build/products/cli/dnt-cli --host localhost --port 2560
+printf 'wait 300\nkey A3#\nwait 200\nturn a +5\nwait 200\nquit\n' | ./build/native/products/cli/dnt-cli --host localhost --port 2560
 ```
 
 After assigning a loco, give the station a moment to report its state: until it does, the encoder

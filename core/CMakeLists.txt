@@ -3,7 +3,11 @@
 set(DNT_CORE_SOURCES
   src/throttle.cpp)
 
+set(DNT_MAX_UNITS 10 CACHE STRING "Most locos in one consist (1 to 255)")
+
 add_library(dnt_core STATIC ${DNT_CORE_SOURCES})
+# Public: View's layout depends on it, so every user of the core must agree.
+target_compile_definitions(dnt_core PUBLIC DNT_MAX_UNITS=${DNT_MAX_UNITS})
 add_library(dnt::core ALIAS dnt_core)
 target_include_directories(dnt_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -31,6 +35,7 @@ if(DNT_BUILD_TESTS)
     target_include_directories(dnt_core_freestanding_check PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/include ${libdccex_SOURCE_DIR}/include)
     target_compile_features(dnt_core_freestanding_check PRIVATE cxx_std_17)
+    target_compile_definitions(dnt_core_freestanding_check PRIVATE DNT_MAX_UNITS=${DNT_MAX_UNITS})
     target_compile_options(dnt_core_freestanding_check PRIVATE
       ${DNT_WARNINGS} -ffreestanding -fno-exceptions -fno-rtti)
 

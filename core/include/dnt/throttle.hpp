@@ -10,8 +10,8 @@ namespace dnt {
 enum class Cab : std::uint8_t { A = 0, B = 1 };
 constexpr std::size_t kCabCount = 2;
 
-// Most locos in one train (consist). Override at build time with
-// -DDNT_MAX_UNITS=<n>.
+// Most locos in one train (consist). Set with the DNT_MAX_UNITS CMake cache
+// variable, which the build passes to the core and everything using it.
 #ifndef DNT_MAX_UNITS
 #define DNT_MAX_UNITS 10
 #endif
