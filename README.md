@@ -70,13 +70,27 @@ In a terminal, single keys are the controls, acting on the selected cab:
 | Up / Down | Speed, one step per press; hold to keep turning |
 | Tab | Switch between cab A and B |
 | `f` `n` `r` | Direction lever: forward, neutral, reverse |
-| `h` | Horn, while held |
-| `b`, `j`, `k` | Bell, F-A, F-B |
+| `h` | Horn (F2), while held |
+| `b`, `j`, `k` | Bell (F1), F-A (F0, headlight), F-B (F3): each press toggles |
 | `x` | Emergency stop for the selected cab's loco |
 | `!` | Emergency stop for the whole layout |
 | `0`-`9` `*` `#` `A`-`D` | Keypad, e.g. `A4014#` puts loco 4014 on cab A |
 | `:` | Type a command (`:help` lists them) |
 | Ctrl-C | Quit |
+
+Keypad entries worth knowing (the spec has the full grammar):
+
+| Keys | Does |
+|---|---|
+| `A` address `#` | Put a loco on cab A (`B` for cab B); `A#` clears the cab |
+| `D1`, `D0` | Track power on, off |
+| `C` cab function `#` | Toggle a function, e.g. `CA5#` toggles F5 on cab A |
+| `D5` cab address `#` facing | Add a unit to a consist: facing `1` same way, `2` reversed |
+| `D6` cab address `#` | Remove a unit from a consist |
+
+Functions go to a consist's lead unless routed to the whole train. `:route 8 train` sends F8 to
+every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings.
+The CLI doesn't save settings yet.
 
 Terminals that support the kitty keyboard protocol, including iTerm2, Ghostty, kitty and WezTerm,
 report key releases, so the horn sounds exactly as long as `h` is held. Elsewhere the CLI infers

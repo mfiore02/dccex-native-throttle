@@ -209,6 +209,15 @@ The throttle maintains consists itself, in the MVP: it sends every command for t
 - Any function from F0 to F28 can be toggled from the keypad, for functions without a button.
 - Each function is routed either to the lead only or to every unit of a consist, set per function. The default is lead only, so horn, bell and lights come from the front of the train; something like a sound-mute function can be set to go to every unit. The routing is stored in settings.
 - Function state comes from broadcasts, so a latching button always toggles from the true current state. For a consist, the state shown is the lead's.
+- Like the encoder, buttons and keypad toggles do nothing until the station has reported the train's state after assignment.
+- The display shows a function's new state as soon as it is sent; the station's broadcast then confirms it.
+- A latching function routed to every unit sets every unit to the lead's new state, which also brings stray units back into line.
+- Releasing a momentary button turns the function off on exactly the locos its press turned on, even if the cab was reassigned or the consist changed while it was held, so a horn is never left sounding.
+- From the keypad, `C`, then the cab, then the function number and `#`. Prompts: "Function on cab:", then "Cab A function: 5". Refusals use the same line: "0 to 28", "no train", "no state yet".
+
+=== Settings
+
+The button assignments and the per-function routing are the core's settings: for each of horn, bell, F-A and F-B, a function number and whether it is momentary or latching; and for each function, lead or train. They start at the defaults above. A product can read and replace them, and is responsible for saving them; the CLI has commands for them (see Typed commands), and the Pico product will store them in flash.
 
 #open[Whether the button assignments are one set for the whole throttle in the MVP, or stored per loco. Per-loco maps would come naturally with the JMRI roster, post-MVP.]
 
@@ -216,9 +225,18 @@ The throttle maintains consists itself, in the MVP: it sends every command for t
 
 - The emergency stop button stops the whole layout: it sends `<!>`, setting every loco to emergency stop, then `<0>`, turning off track power.
 - Sending `<!>` first matters: when power comes back on, every loco is still commanded to stop, so nothing moves until someone turns it up.
-- Power stays off until it is turned on again from the keypad. Both cabs show the stop; each resumes when its encoder is next turned up from 0.
+- Power stays off until it is turned on again from the keypad. Both cabs show the stop at once, without waiting for the station; each resumes when its encoder is next turned up from 0.
 - Each cab can also stop just its own loco: pressing that cab's encoder button sends an emergency stop for that loco alone, `<t cab -1 dir>`, on press, with no hold time. Power and every other train are left alone.
 - A loco stopped this way resumes when its encoder is next turned up from 0. Bringing a train to a normal stop is done by turning the encoder down.
+- For a consist, the cab's stop goes to every unit.
+- Both stops work before the station has reported a train's state: stopping never waits. The cab shows the stop at once, and a speed change waiting for the rate limit is dropped.
+
+== Track power
+
+- `D 1` sends `<1>` and `D 0` sends `<0>`: all tracks on or off.
+- The view shows track power as reported by the station, never assumed from what was sent: *on* when every track is on, *off* when every track is off, *partial* when they differ, and *unknown* until the station has said, including after a reconnect until `<s>` is answered.
+- The station reports power for all tracks at once (`<p1>`), per track (`<p0 B>`), or per role (`<p1 MAIN>`). A report for all tracks sets every track; a per-track report changes that one; a main or join role turned on counts as on. Programming-track reports are ignored, since the programming track being off is normal.
+
 
 == Keypad
 
@@ -285,7 +303,7 @@ Two things keep this option open at little cost:
 The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
 
 - Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning; programming-busy flag.
-- Throttle: connection state, track power, command station version, the keypad prompt in progress, the last programming result or error.
+- Throttle: connection state, track power (on, off, partial or unknown), command station version, the keypad prompt in progress, the last programming result or error.
 - The recent trains list, with each train's latest speed and direction.
 - A change counter that increments whenever anything in the view changes.
 
@@ -349,6 +367,20 @@ Throttle commands produce exactly the core input events the physical controls pr
 )
 
 Every button takes `press`, `release`, or `tap`, which is a press followed by a release. Every press should be followed by a release, as on the real controls; the core relies on releases for momentary functions such as the horn.
+
+Settings (see Functions):
+
+#table(
+  columns: (auto, 1fr),
+  stroke: 0.5pt + luma(200),
+  inset: 5pt,
+  [Command], [Effect],
+  [`route 5 train`, `route 5 lead`], [Send function 5 to every unit of a consist, or only to the lead.],
+  [`button horn 2 momentary`], [Assign a button (`horn`, `bell`, `fa`, `fb`) to a function, momentary or latching.],
+  [`settings`], [Print the current settings.],
+)
+
+The CLI does not save settings yet; they reset when it exits. A script file of these commands, run at start-up, serves until it does.
 
 Development helpers, not throttle features:
 

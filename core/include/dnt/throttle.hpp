@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "dccex/decoder.hpp"
 #include "dccex/framer.hpp"
 
 namespace dnt {
@@ -23,6 +24,36 @@ static_assert(kMaxUnits >= 1 && kMaxUnits <= 255, "DNT_MAX_UNITS must be 1 to 25
 enum class Direction : std::uint8_t { Forward, Neutral, Reverse };
 
 enum class Button : std::uint8_t { Encoder, Horn, Bell, FunctionA, FunctionB, EmergencyStop };
+
+// The functions the MVP drives: DCC's regular function packets, F0 to F28.
+constexpr std::uint8_t kMaxFunction = 28;
+
+// Where a function goes in a consist.
+enum class Route : std::uint8_t { Lead, Train };
+
+// What a button does.
+struct ButtonFunction {
+  std::uint8_t function = 0;  // 0..kMaxFunction
+  bool momentary = false;     // on while held; otherwise toggles on press
+};
+
+// Settings a product loads, changes and saves. Defaults per the spec.
+struct Settings {
+  ButtonFunction horn{2, true};
+  ButtonFunction bell{1, false};
+  ButtonFunction function_a{0, false};
+  ButtonFunction function_b{3, false};
+  std::uint32_t train_functions = 0;  // bit n set: function n goes to every unit
+
+  Route route(std::uint8_t function) const noexcept {
+    return function <= kMaxFunction && ((train_functions >> function) & 1u) ? Route::Train : Route::Lead;
+  }
+  void set_route(std::uint8_t function, Route route) noexcept {
+    if (function > kMaxFunction) return;
+    const std::uint32_t bit = std::uint32_t{1} << function;
+    train_functions = route == Route::Train ? (train_functions | bit) : (train_functions & ~bit);
+  }
+};
 
 // One control event, as produced by a physical control or a CLI command.
 struct Input {
@@ -79,9 +110,13 @@ constexpr std::size_t kPromptSize = 40;
 
 // Everything the display shows. Products render it; they never decide what
 // to show.
+// Track power as the station reports it.
+enum class Power : std::uint8_t { Unknown, Off, On, Partial };
+
 struct View {
   CabView cabs[kCabCount];
   bool connected = false;
+  Power power = Power::Unknown;
   char prompt[kPromptSize] = {};  // keypad entry in progress, null-terminated
   std::uint32_t revision = 0;     // increments whenever anything above changes
 
@@ -106,6 +141,11 @@ public:
 
   const View& view() const noexcept { return view_; }
 
+  const Settings& settings() const noexcept { return settings_; }
+  // Replaces the settings. Refused, returning false, if a button names a
+  // function above kMaxFunction.
+  bool set_settings(const Settings& settings) noexcept;
+
 private:
   // Last state reported or commanded for one unit, for drift detection.
   struct UnitState {
@@ -129,8 +169,18 @@ private:
     bool ref_emergency_stop = false;
   };
 
-  enum class Entry : std::uint8_t { None, CabAddress, Menu, PickCab, UnitAddress, Facing };
-  enum class Purpose : std::uint8_t { AddUnit, RemoveUnit };
+  enum class Entry : std::uint8_t { None, CabAddress, Menu, PickCab, UnitAddress, Facing, FunctionNumber };
+  enum class Purpose : std::uint8_t { AddUnit, RemoveUnit, Function };
+
+  // A momentary function being held: what its press turned on, so the
+  // release turns off exactly that.
+  struct Held {
+    bool active = false;
+    std::uint8_t function = 0;
+    std::uint8_t count = 0;
+    std::uint16_t addresses[kMaxUnits] = {};
+  };
+  static constexpr std::size_t kFunctionButtons = 4;  // horn, bell, F-A, F-B
 
   static constexpr std::size_t kMaxDigits = 5;
 
@@ -140,6 +190,17 @@ private:
   void on_turn(std::size_t i, std::int16_t detents) noexcept;
   void on_lever(std::size_t i, Direction lever) noexcept;
   void on_key(char key) noexcept;
+  void on_press(std::size_t i, Button button) noexcept;
+  void on_release(std::size_t i, Button button) noexcept;
+  void finish_function(std::uint8_t function) noexcept;
+  const ButtonFunction& button_setting(std::size_t slot) const noexcept;
+  std::size_t function_targets(std::size_t i, std::uint8_t function, std::uint16_t* out) const noexcept;
+  void toggle_function(std::size_t i, std::uint8_t function) noexcept;
+  void set_function(std::uint16_t address, std::uint8_t function, bool on) noexcept;
+  void stop_cab(std::size_t i, bool send_each) noexcept;
+  void layout_stop() noexcept;
+  void on_power(const dccex::Event& e) noexcept;
+  void set_power(dnt::Power power) noexcept;
   void on_digits_step(char key) noexcept;
   void finish_address(std::uint16_t address) noexcept;
   void on_message(dccex::StringView message) noexcept;
@@ -159,10 +220,15 @@ private:
   void end_entry() noexcept;
   void update_prompt() noexcept;
 
+  Settings settings_;
   SendFn send_;
   void* send_ctx_;
   View view_;
   CabControl control_[kCabCount];
+  Held held_[kCabCount][kFunctionButtons];
+  // Track power as reported: one bit per track A..H.
+  std::uint8_t tracks_known_ = 0;
+  std::uint8_t tracks_on_ = 0;
   dccex::Framer<> framer_;
   std::uint32_t now_ = 0;
 

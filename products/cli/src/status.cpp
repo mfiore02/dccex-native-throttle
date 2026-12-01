@@ -51,7 +51,17 @@ std::string format_status(const dnt::View& view, dnt::Cab selected, bool mark_se
   std::string s = cab_text(view.cab(dnt::Cab::A), 'A', mark_selected && selected == dnt::Cab::A);
   s += " | ";
   s += cab_text(view.cab(dnt::Cab::B), 'B', mark_selected && selected == dnt::Cab::B);
-  s += view.connected ? " | online" : " | offline";
+  if (view.connected) {
+    s += " | online, power ";
+    switch (view.power) {
+      case dnt::Power::Unknown: s += '?'; break;
+      case dnt::Power::Off: s += "off"; break;
+      case dnt::Power::On: s += "on"; break;
+      case dnt::Power::Partial: s += "partial"; break;
+    }
+  } else {
+    s += " | offline";
+  }
   if (view.prompt[0] != '\0') {
     s += " | ";
     s += view.prompt;

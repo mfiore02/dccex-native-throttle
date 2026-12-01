@@ -348,6 +348,17 @@ private:
           print_line("  j/k F-A/F-B, x cab stop, ! layout stop, 0-9 * # A-D keypad, : command");
         }
         break;
+      case Kind::Route:
+      case Kind::Button: {
+        dnt::Settings s = throttle_.settings();
+        cli::apply_setting(c, s);
+        if (!throttle_.set_settings(s)) print_line("! settings refused");
+        print_line(cli::format_settings(throttle_.settings()));
+        break;
+      }
+      case Kind::Settings:
+        print_line(cli::format_settings(throttle_.settings()));
+        break;
       case Kind::Error:
         print_line("! " + c.text);
         break;

@@ -12,6 +12,8 @@ using dnt::Cab;
 using dnt::Direction;
 using dnt::Input;
 using Kind = Command::Kind;
+using dnt::Route;
+using dnt::Settings;
 
 namespace {
 
@@ -182,6 +184,71 @@ TEST_CASE("help mentions every command") {
     CAPTURE(word);
     CHECK(help.find(word) != std::string::npos);
   }
+}
+
+TEST_CASE("route a function to the train or the lead") {
+  auto c = parse_command("route 5 train");
+  REQUIRE(c.kind == Kind::Route);
+  CHECK(c.function == 5);
+  CHECK(c.route == Route::Train);
+  c = parse_command("route 28 lead");
+  REQUIRE(c.kind == Kind::Route);
+  CHECK(c.function == 28);
+  CHECK(c.route == Route::Lead);
+  check_error("route 29 train");
+  check_error("route 5");
+  check_error("route 5 both");
+  check_error("route x train");
+}
+
+TEST_CASE("assign a button to a function") {
+  auto c = parse_command("button horn 4 momentary");
+  REQUIRE(c.kind == Kind::Button);
+  CHECK(c.button == Button::Horn);
+  CHECK(c.function == 4);
+  CHECK(c.momentary);
+  c = parse_command("button fb 0 latching");
+  REQUIRE(c.kind == Kind::Button);
+  CHECK(c.button == Button::FunctionB);
+  CHECK_FALSE(c.momentary);
+  check_error("button estop 1 latching");
+  check_error("button enc 1 latching");
+  check_error("button horn 29 momentary");
+  check_error("button horn 2");
+  check_error("button horn 2 sticky");
+}
+
+TEST_CASE("settings prints them") {
+  CHECK(parse_command("settings").kind == Kind::Settings);
+  check_error("settings now");
+}
+
+TEST_CASE("route and button commands change settings") {
+  Settings s;
+  CHECK(cli::apply_setting(parse_command("route 5 train"), s));
+  CHECK(s.route(5) == Route::Train);
+  CHECK(cli::apply_setting(parse_command("button bell 7 momentary"), s));
+  CHECK(s.bell.function == 7);
+  CHECK(s.bell.momentary);
+  CHECK(cli::apply_setting(parse_command("button horn 9 latching"), s));
+  CHECK(cli::apply_setting(parse_command("button fa 10 latching"), s));
+  CHECK(cli::apply_setting(parse_command("button fb 11 momentary"), s));
+  CHECK(s.horn.function == 9);
+  CHECK_FALSE(s.horn.momentary);
+  CHECK(s.function_a.function == 10);
+  CHECK(s.function_b.function == 11);
+  CHECK(cli::apply_setting(parse_command("route 5 lead"), s));
+  CHECK(s.route(5) == Route::Lead);
+  CHECK_FALSE(cli::apply_setting(parse_command("view"), s));
+}
+
+TEST_CASE("settings are printed on one line") {
+  Settings s;
+  CHECK(cli::format_settings(s) == "horn F2 momentary | bell F1 latching | fa F0 latching | fb F3 latching | to train: none");
+  s.set_route(5, Route::Train);
+  s.set_route(28, Route::Train);
+  s.bell.momentary = true;
+  CHECK(cli::format_settings(s) == "horn F2 momentary | bell F1 momentary | fa F0 latching | fb F3 latching | to train: F5 F28");
 }
 
 }  // TEST_SUITE

@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <sstream>
+#include <string>
 #include <utility>
 
 namespace cli {
@@ -144,6 +145,32 @@ Command parse_command(const std::string& line) {
     if (cmd != "press") in.push_back(dnt::Input::release(button, cab));
     return inputs(std::move(in));
   }
+  if (cmd == "route") {
+    long fn = 0;
+    if (w.size() != 3 || (w[2] != "train" && w[2] != "lead")) return error("usage: route <function> train|lead");
+    if (!parse_int(w[1], fn) || fn < 0 || fn > dnt::kMaxFunction) return error("route: function must be 0 to 28");
+    Command c;
+    c.kind = Command::Kind::Route;
+    c.function = static_cast<std::uint8_t>(fn);
+    c.route = w[2] == "train" ? dnt::Route::Train : dnt::Route::Lead;
+    return c;
+  }
+  if (cmd == "button") {
+    dnt::Button button;
+    long fn = 0;
+    if (w.size() != 4 || !parse_button(w[1], button) || button == dnt::Button::Encoder ||
+        button == dnt::Button::EmergencyStop || (w[3] != "momentary" && w[3] != "latching")) {
+      return error("usage: button horn|bell|fa|fb <function> momentary|latching");
+    }
+    if (!parse_int(w[2], fn) || fn < 0 || fn > dnt::kMaxFunction) return error("button: function must be 0 to 28");
+    Command c;
+    c.kind = Command::Kind::Button;
+    c.button = button;
+    c.function = static_cast<std::uint8_t>(fn);
+    c.momentary = w[3] == "momentary";
+    return c;
+  }
+  if (cmd == "settings" && w.size() == 1) return simple(Command::Kind::Settings);
   if (cmd == "connect") {
     long port = 0;
     if (w.size() != 3) return error("usage: connect <host> <port>");
@@ -176,6 +203,38 @@ Command parse_command(const std::string& line) {
   return error("unknown command: " + line + " (try help)");
 }
 
+bool apply_setting(const Command& command, dnt::Settings& settings) {
+  if (command.kind == Command::Kind::Route) {
+    settings.set_route(command.function, command.route);
+    return true;
+  }
+  if (command.kind != Command::Kind::Button) return false;
+  dnt::ButtonFunction* b = &settings.function_b;
+  if (command.button == dnt::Button::Horn) b = &settings.horn;
+  else if (command.button == dnt::Button::Bell) b = &settings.bell;
+  else if (command.button == dnt::Button::FunctionA) b = &settings.function_a;
+  b->function = command.function;
+  b->momentary = command.momentary;
+  return true;
+}
+
+std::string format_settings(const dnt::Settings& settings) {
+  const auto button = [](const char* name, const dnt::ButtonFunction& b) {
+    return std::string(name) + " F" + std::to_string(b.function) + (b.momentary ? " momentary" : " latching");
+  };
+  std::string s = button("horn", settings.horn) + " | " + button("bell", settings.bell) + " | " +
+                  button("fa", settings.function_a) + " | " + button("fb", settings.function_b) + " | to train:";
+  bool any = false;
+  for (std::uint8_t f = 0; f <= dnt::kMaxFunction; ++f) {
+    if (settings.route(f) == dnt::Route::Train) {
+      s += " F" + std::to_string(f);
+      any = true;
+    }
+  }
+  if (!any) s += " none";
+  return s;
+}
+
 const char* command_help() {
   return
       "turn a|b <detents>        turn a cab's speed encoder, e.g. turn a +3\n"
@@ -185,6 +244,9 @@ const char* command_help() {
       "tap <button> a|b          press and release\n"
       "press|release|tap estop   the layout emergency stop\n"
       "key <keys>                keypad keys, e.g. key A 4014 #\n"
+      "route <fn> train|lead     send a function to every unit of a consist, or the lead\n"
+      "button <b> <fn> momentary|latching   assign horn, bell, fa or fb to a function\n"
+      "settings                  print the button and routing settings\n"
       "connect <host> <port>     connect to JMRI or a command station\n"
       "disconnect                close the connection\n"
       "view                      print the full view\n"

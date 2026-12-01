@@ -18,7 +18,8 @@ target_compile_options(dnt_core PRIVATE ${DNT_WARNINGS})
 if(DNT_BUILD_TESTS)
   add_executable(dnt_core_tests
     tests/main.cpp
-    tests/throttle_test.cpp)
+    tests/throttle_test.cpp
+    tests/functions_test.cpp)
   target_link_libraries(dnt_core_tests PRIVATE dnt::core doctest::doctest)
   target_compile_options(dnt_core_tests PRIVATE ${DNT_WARNINGS})
   doctest_discover_tests(dnt_core_tests)

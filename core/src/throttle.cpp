@@ -44,9 +44,8 @@ void Throttle::handle(const Input& input) noexcept {
     case Input::Type::Turn: on_turn(index(input.cab), input.detents); break;
     case Input::Type::Direction: on_lever(index(input.cab), input.direction); break;
     case Input::Type::Key: on_key(input.key); break;
-    case Input::Type::Press:
-    case Input::Type::Release:
-      break;  // buttons arrive in a later slice
+    case Input::Type::Press: on_press(index(input.cab), input.button); break;
+    case Input::Type::Release: on_release(index(input.cab), input.button); break;
   }
 }
 
@@ -90,7 +89,7 @@ void Throttle::on_key(char key) noexcept {
   // In a step that asks for a cab, A and B choose it.
   if (entry_ == Entry::PickCab && (key == 'A' || key == 'B')) {
     entry_cab_ = key == 'A' ? 0 : 1;
-    start_entry(Entry::UnitAddress);
+    start_entry(purpose_ == Purpose::Function ? Entry::FunctionNumber : Entry::UnitAddress);
     return;
   }
   // Otherwise a letter starts a new entry.
@@ -103,8 +102,9 @@ void Throttle::on_key(char key) noexcept {
     start_entry(Entry::Menu);
     return;
   }
-  if (key == 'C') {  // functions arrive in a later slice
-    end_entry();
+  if (key == 'C') {
+    purpose_ = Purpose::Function;
+    start_entry(Entry::PickCab);
     return;
   }
 
@@ -115,6 +115,13 @@ void Throttle::on_key(char key) noexcept {
       if (key == '5' || key == '6') {
         purpose_ = key == '5' ? Purpose::AddUnit : Purpose::RemoveUnit;
         start_entry(Entry::PickCab);
+      } else if (key == '1' || key == '0') {
+        if (view_.connected) {
+          char buf[dccex::kMaxCommandSize];
+          const dccex::Encoded r = dccex::encode::power(buf, dccex::PowerTarget::All, key == '1');
+          if (r.ok()) send_(send_ctx_, buf, r.length);
+        }
+        end_entry();
       } else if (key != '#') {
         end_entry();  // '*', and menu items that arrive in later slices
       }
@@ -132,6 +139,7 @@ void Throttle::on_key(char key) noexcept {
       return;
     case Entry::CabAddress:
     case Entry::UnitAddress:
+    case Entry::FunctionNumber:
       on_digits_step(key);
       return;
   }
@@ -160,7 +168,14 @@ void Throttle::on_digits_step(char key) noexcept {
       address = address * 10u + static_cast<std::uint32_t>(digits_[d] - '0');
     }
     digit_count_ = 0;
-    if (address < 1 || address > kMaxAddress) {
+    if (entry_ == Entry::FunctionNumber) {
+      if (address > kMaxFunction) {
+        entry_error_ = "0 to 28";
+      } else {
+        finish_function(static_cast<std::uint8_t>(address));
+        return;
+      }
+    } else if (address < 1 || address > kMaxAddress) {
       entry_error_ = "1 to 10239";
     } else {
       finish_address(static_cast<std::uint16_t>(address));
@@ -193,6 +208,21 @@ void Throttle::finish_address(std::uint16_t address) noexcept {
   update_prompt();
 }
 
+// A function number was entered and is in range.
+void Throttle::finish_function(std::uint8_t function) noexcept {
+  const CabView& c = cab(entry_cab_);
+  if (c.unit_count == 0) {
+    entry_error_ = "no train";
+  } else if (!c.known) {
+    entry_error_ = "no state yet";
+  } else {
+    toggle_function(entry_cab_, function);
+    end_entry();
+    return;
+  }
+  update_prompt();
+}
+
 void Throttle::start_entry(Entry entry) noexcept {
   entry_ = entry;
   digit_count_ = 0;
@@ -212,16 +242,20 @@ void Throttle::update_prompt() noexcept {
     case Entry::None: break;
     case Entry::Menu: put("Menu: "); break;
     case Entry::PickCab:
-      put(purpose_ == Purpose::AddUnit ? "Add unit to cab: " : "Remove unit from cab: ");
+      put(purpose_ == Purpose::AddUnit      ? "Add unit to cab: "
+          : purpose_ == Purpose::RemoveUnit ? "Remove unit from cab: "
+                                            : "Function on cab: ");
       break;
     case Entry::Facing: put("Facing 1=same 2=rev"); break;
     case Entry::CabAddress:
     case Entry::UnitAddress:
-      put(entry_ == Entry::CabAddress ? "Cab "
-          : purpose_ == Purpose::AddUnit ? "Add to cab "
-                                         : "Remove from cab ");
+    case Entry::FunctionNumber:
+      put(entry_ == Entry::UnitAddress ? (purpose_ == Purpose::AddUnit ? "Add to cab " : "Remove from cab ")
+                                       : "Cab ");
       append(next, sizeof next, pos, cab_letter(entry_cab_));
-      put(entry_ == Entry::CabAddress ? " address: " : ": ");
+      put(entry_ == Entry::CabAddress       ? " address: "
+          : entry_ == Entry::FunctionNumber ? " function: "
+                                            : ": ");
       if (entry_error_ != nullptr) {
         put(entry_error_);
       } else {
@@ -391,6 +425,124 @@ bool Throttle::update_drift(std::size_t i) noexcept {
   return true;
 }
 
+// --- Buttons and functions -------------------------------------------------------
+
+void Throttle::on_press(std::size_t i, Button button) noexcept {
+  if (button == Button::EmergencyStop) {
+    layout_stop();
+    return;
+  }
+  if (button == Button::Encoder) {
+    stop_cab(i, /*send_each=*/true);
+    return;
+  }
+  const CabView& c = cab(i);
+  if (c.unit_count == 0 || !c.known) return;
+  const std::size_t slot = static_cast<std::size_t>(button) - static_cast<std::size_t>(Button::Horn);
+  const ButtonFunction& b = button_setting(slot);
+  if (!b.momentary) {
+    toggle_function(i, b.function);
+    return;
+  }
+  Held& h = held_[i][slot];
+  h.active = true;
+  h.function = b.function;
+  h.count = static_cast<std::uint8_t>(function_targets(i, b.function, h.addresses));
+  for (std::size_t k = 0; k < h.count; ++k) set_function(h.addresses[k], b.function, true);
+}
+
+void Throttle::on_release(std::size_t i, Button button) noexcept {
+  if (button == Button::EmergencyStop || button == Button::Encoder) return;
+  Held& h = held_[i][static_cast<std::size_t>(button) - static_cast<std::size_t>(Button::Horn)];
+  if (!h.active) return;
+  h.active = false;
+  for (std::size_t k = 0; k < h.count; ++k) set_function(h.addresses[k], h.function, false);
+}
+
+const ButtonFunction& Throttle::button_setting(std::size_t slot) const noexcept {
+  switch (slot) {
+    case 0: return settings_.horn;
+    case 1: return settings_.bell;
+    case 2: return settings_.function_a;
+    default: return settings_.function_b;
+  }
+}
+
+// The addresses a function goes to on cab i, by its route. Returns the count.
+std::size_t Throttle::function_targets(std::size_t i, std::uint8_t function, std::uint16_t* out) const noexcept {
+  const CabView& c = view_.cabs[i];
+  const std::size_t n = settings_.route(function) == Route::Train ? c.unit_count : 1;
+  for (std::size_t u = 0; u < n; ++u) out[u] = c.units[u].address;
+  return n;
+}
+
+// Toggles from the lead's state; every target is set to the lead's new state.
+void Throttle::toggle_function(std::size_t i, std::uint8_t function) noexcept {
+  const bool on = ((cab(i).functions >> function) & 1u) == 0;
+  std::uint16_t targets[kMaxUnits];
+  const std::size_t n = function_targets(i, function, targets);
+  for (std::size_t k = 0; k < n; ++k) set_function(targets[k], function, on);
+}
+
+// Sends one function to one loco, and shows it at once on every cab holding it.
+void Throttle::set_function(std::uint16_t address, std::uint8_t function, bool on) noexcept {
+  if (view_.connected) {
+    char buf[dccex::kMaxCommandSize];
+    const dccex::Encoded r = dccex::encode::function(buf, address, function, on);
+    if (r.ok()) send_(send_ctx_, buf, r.length);
+  }
+  const std::uint32_t bit = std::uint32_t{1} << function;
+  for (std::size_t i = 0; i < kCabCount; ++i) {
+    CabView& c = cab(i);
+    for (std::size_t u = 0; u < c.unit_count; ++u) {
+      if (c.units[u].address != address) continue;
+      UnitState& us = control_[i].units[u];
+      us.functions = on ? (us.functions | bit) : (us.functions & ~bit);
+      if (u == 0) c.functions = on ? (c.functions | bit) : (c.functions & ~bit);
+    }
+  }
+  touch();
+}
+
+// --- Emergency stops -----------------------------------------------------------------
+
+// Shows cab i's train as emergency stopped, and with send_each sends the stop
+// to every unit. Works before the train's state is known.
+void Throttle::stop_cab(std::size_t i, bool send_each) noexcept {
+  CabView& c = cab(i);
+  if (c.unit_count == 0) return;
+  CabControl& ctl = control_[i];
+  c.speed = 0;
+  c.emergency_stop = true;
+  ctl.pending = false;
+  ctl.sent_any = false;
+  ctl.ref_emergency_stop = true;  // speed and direction don't matter while stopped
+  for (std::size_t u = 0; u < c.unit_count; ++u) {
+    const bool loco_forward = c.forward != c.units[u].reversed;
+    if (send_each && view_.connected) {
+      char buf[dccex::kMaxCommandSize];
+      const dccex::Encoded r = dccex::encode::emergency_stop(buf, c.units[u].address, loco_forward);
+      if (r.ok()) send_(send_ctx_, buf, r.length);
+    }
+    UnitState& us = ctl.units[u];
+    us.known = true;
+    us.emergency_stop = true;
+  }
+  update_drift(i);
+  touch();
+}
+
+void Throttle::layout_stop() noexcept {
+  if (view_.connected) {
+    char buf[dccex::kMaxCommandSize];
+    dccex::Encoded r = dccex::encode::emergency_stop_all(buf);
+    if (r.ok()) send_(send_ctx_, buf, r.length);
+    r = dccex::encode::power(buf, dccex::PowerTarget::All, false);
+    if (r.ok()) send_(send_ctx_, buf, r.length);
+  }
+  for (std::size_t i = 0; i < kCabCount; ++i) stop_cab(i, /*send_each=*/false);
+}
+
 // --- Station ------------------------------------------------------------------------
 
 void Throttle::receive(const char* data, std::size_t len) noexcept {
@@ -403,6 +555,11 @@ void Throttle::on_message_thunk(void* self, dccex::StringView message) noexcept 
 
 void Throttle::on_message(dccex::StringView message) noexcept {
   const dccex::Event e = dccex::decode(message);
+  if (e.type == dccex::EventType::PowerAll || e.type == dccex::EventType::PowerTrack ||
+      e.type == dccex::EventType::PowerRole) {
+    on_power(e);
+    return;
+  }
   if (e.type != dccex::EventType::Loco) return;
   const dccex::LocoState& loco = e.loco;
 
@@ -449,8 +606,35 @@ void Throttle::on_message(dccex::StringView message) noexcept {
   }
 }
 
+void Throttle::on_power(const dccex::Event& e) noexcept {
+  const dccex::Power& p = e.power;
+  if (e.type == dccex::EventType::PowerAll) {
+    tracks_known_ = 0xFF;
+    tracks_on_ = p.on ? 0xFF : 0;
+  } else if (e.type == dccex::EventType::PowerTrack) {
+    const auto bit = static_cast<std::uint8_t>(1u << (p.track - 'A'));
+    tracks_known_ = static_cast<std::uint8_t>(tracks_known_ | bit);
+    tracks_on_ = p.on ? static_cast<std::uint8_t>(tracks_on_ | bit) : static_cast<std::uint8_t>(tracks_on_ & ~bit);
+  } else if (p.role != dccex::Role::Prog && p.on) {  // main or join on
+    tracks_known_ = 0xFF;
+    tracks_on_ = 0xFF;
+  } else {
+    return;  // the programming track is not layout power
+  }
+  const std::uint8_t on = static_cast<std::uint8_t>(tracks_on_ & tracks_known_);
+  set_power(on == tracks_known_ ? Power::On : on == 0 ? Power::Off : Power::Partial);
+}
+
+void Throttle::set_power(dnt::Power power) noexcept {
+  if (view_.power == power) return;
+  view_.power = power;
+  touch();
+}
+
 void Throttle::set_connected(bool connected) noexcept {
   framer_.reset();
+  tracks_known_ = 0;  // every track's bit is set again when it is next reported
+  set_power(Power::Unknown);
   for (auto& ctl : control_) {
     ctl.pending = false;
     ctl.sent_any = false;
@@ -477,6 +661,17 @@ void Throttle::set_connected(bool connected) noexcept {
       if (!asked) send_query(address);
     }
   }
+}
+
+// --- Settings -----------------------------------------------------------------------
+
+bool Throttle::set_settings(const Settings& settings) noexcept {
+  const ButtonFunction* buttons[] = {&settings.horn, &settings.bell, &settings.function_a, &settings.function_b};
+  for (const ButtonFunction* b : buttons) {
+    if (b->function > kMaxFunction) return false;
+  }
+  settings_ = settings;
+  return true;
 }
 
 // --- Time ----------------------------------------------------------------------------

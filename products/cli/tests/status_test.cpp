@@ -48,9 +48,9 @@ TEST_CASE("a known loco shows direction, speed and lever") {
   b.known = true;
   b.forward = false;
   b.lever = Direction::Reverse;
-  CHECK(format_status(v, Cab::A, false) == "A 4014 fwd 12 [F] | B 3 rev 0 [R] | online");
+  CHECK(format_status(v, Cab::A, false) == "A 4014 fwd 12 [F] | B 3 rev 0 [R] | online, power ?");
   b.lever = Direction::Neutral;
-  CHECK(format_status(v, Cab::A, false) == "A 4014 fwd 12 [F] | B 3 rev 0 [N] | online");
+  CHECK(format_status(v, Cab::A, false) == "A 4014 fwd 12 [F] | B 3 rev 0 [N] | online, power ?");
 }
 
 TEST_CASE("functions that are on are listed") {
@@ -77,7 +77,7 @@ TEST_CASE("the keypad prompt is appended") {
   auto v = view();
   v.connected = true;
   std::strcpy(v.prompt, "Cab A address: 40");
-  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online | Cab A address: 40");
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online, power ? | Cab A address: 40");
 }
 
 TEST_CASE("a train lists its units, reversed ones marked") {
@@ -103,6 +103,19 @@ TEST_CASE("drift is shown") {
   c.lever = Direction::Forward;
   c.drift = true;
   CHECK(format_status(v, Cab::A, false) == "A 3+4015r fwd 0 [F] DRIFT | B --- | offline");
+}
+
+TEST_CASE("track power is shown while online") {
+  auto v = view();
+  v.connected = true;
+  v.power = dnt::Power::On;
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online, power on");
+  v.power = dnt::Power::Off;
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online, power off");
+  v.power = dnt::Power::Partial;
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | online, power partial");
+  v.connected = false;
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | offline");
 }
 
 }  // TEST_SUITE

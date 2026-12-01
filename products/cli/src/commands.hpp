@@ -22,6 +22,9 @@ struct Command {
     Wait,        // `ms`
     Quit,
     Help,
+    Route,       // `function`, `route`
+    Button,      // `button`, `function`, `momentary`
+    Settings,
     Error,       // `text`: what was wrong
   };
 
@@ -32,11 +35,22 @@ struct Command {
   std::string text;
   bool on = false;
   std::uint32_t ms = 0;
+  std::uint8_t function = 0;
+  dnt::Route route = dnt::Route::Lead;
+  dnt::Button button = dnt::Button::Horn;
+  bool momentary = false;
 };
 
 // Parses one line. Everything after '#' that starts a word is a comment,
 // except in `key` and `raw`, where '#' is meaningful.
 Command parse_command(const std::string& line);
+
+// Applies a Route or Button command to `settings`. Returns false, changing
+// nothing, for any other command.
+bool apply_setting(const Command& command, dnt::Settings& settings);
+
+// The settings on one line, for `settings` and after a change.
+std::string format_settings(const dnt::Settings& settings);
 
 // One line per command, for `help`.
 const char* command_help();

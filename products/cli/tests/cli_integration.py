@@ -21,6 +21,13 @@ key B4014#
 wait 200
 turn b +2
 wait 200
+key D1
+wait 200
+tap bell a
+wait 200
+route 2 train
+press estop
+wait 200
 view
 quit
 """
@@ -32,6 +39,10 @@ EXPECTED_COMMANDS = [
     "<t 3 0 0>",
     "<t 4014>",
     "<t 4014 2 1>",
+    "<1>",
+    "<F 3 1 1>",
+    "<!>",
+    "<0>",
 ]
 
 
@@ -66,7 +77,10 @@ def main():
             f"connected to 127.0.0.1:{port}",
             "A 3 fwd 5 [F] | B --- | online",
             "A 3 rev 0 [R] | B --- | online",
-            "A 3 rev 0 [R] | B 4014 fwd 2 [F] | online",
+            "A 3 rev 0 [R] | B 4014 fwd 2 [F] | online, power on",
+            "A 3 rev 0 [R] fn 1 | B 4014 fwd 2 [F] | online, power on",
+            "to train: F2",
+            "A 3 rev 0 [R] fn 1 STOP | B 4014 fwd 0 [F] STOP | online, power off",
             "bye",
         ]:
             if text not in output:
