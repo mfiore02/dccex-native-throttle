@@ -224,7 +224,7 @@ The throttle maintains consists itself, in the MVP: it sends every command for t
 
 === Settings
 
-The button assignments and the per-function routing are the core's settings: for each of horn, bell, F-A and F-B, a function number and whether it is momentary or latching; and for each function, lead or train. They start at the defaults above. A product can read and replace them, and is responsible for saving them; the CLI has commands for them (see Typed commands), and the Pico product will store them in flash.
+The button assignments and the per-function routing are the core's settings: for each of horn, bell, F-A and F-B, a function number and whether it is momentary or latching; and for each function, lead or train. They start at the defaults above. A product can read and replace them, and is responsible for saving them; the CLI keeps them in a file of typed commands (see Typed commands), and the Pico product will store them in flash.
 
 In the MVP the button assignments are one set for the whole throttle. Post-MVP, per-loco maps come with the JMRI roster, which already holds each loco's function labels.
 
@@ -314,7 +314,7 @@ Two things keep this option open at little cost:
 The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
 
 - Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning.
-- Throttle: connection state, track power (on, off, partial or unknown), command station version, the keypad prompt in progress, and the programming line: what a programming operation is doing, or its last result, with a busy flag. The programming track is shared, so this is not per cab.
+- Throttle: connection state, track power (on, off, partial or unknown), the command station's version and description from `<s>` (forgotten on disconnect), the keypad prompt in progress, and the programming line: what a programming operation is doing, or its last result, with a busy flag. The programming track is shared, so this is not per cab.
 - The recent trains list, most recent first: each train's units and facings, its latest speed, direction and emergency stop, and which cab it is on, if any.
 - A change counter that increments whenever anything in the view changes.
 
@@ -322,7 +322,7 @@ The view is the complete description of what the display shows. The CLI prints i
 
 == Shape
 
-- Runs on macOS and Linux as `dnt-cli --host <host> --port <port>`. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi, and reconnects every 2 seconds if the connection drops.
+- Runs on macOS and Linux as `dnt-cli --host <host> --port <port> [--settings <file>]`. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi, and reconnects every 2 seconds if the connection drops. Once connected it prints the station's description, e.g. "station: DCC-EX V-5.6.6 / MEGA / ...".
 - One thread, one `poll()` loop over standard input and the socket, calling the core exactly as the firmware's main loop will.
 - Two ways in. *Live keys* is the main interactive mode: single keystrokes act as the throttle's controls, with no Enter. *Typed commands* cover everything else and are what scripts use; in live mode, `:` opens a one-line prompt for them.
 - Later, a full-screen mode that draws the view the way the OLED will.
@@ -391,7 +391,7 @@ Settings (see Functions):
   [`settings`], [Print the current settings.],
 )
 
-The CLI does not save settings yet; they reset when it exits. A script file of these commands, run at start-up, serves until it does.
+The CLI keeps settings in a file of these same commands, `$XDG_CONFIG_HOME/dnt-cli/settings` or else `~/.config/dnt-cli/settings`, or the file named by `--settings`. It reads the file at start-up and rewrites it whole after every change, through a temporary file so it is never left half written. The file can be edited by hand. A file with a bad line is reported with its line number and left alone: the CLI uses the defaults and saves nothing that session.
 
 Development helpers, not throttle features:
 

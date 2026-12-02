@@ -998,6 +998,10 @@ void Throttle::on_message_thunk(void* self, dccex::StringView message) noexcept 
 void Throttle::on_message(dccex::StringView message) noexcept {
   const dccex::Event e = dccex::decode(message);
   on_prog_reply(e);
+  if (e.type == dccex::EventType::Version) {
+    set_station(e.version.major, e.version.minor, e.version.patch, e.version.text);
+    return;
+  }
   if (e.type == dccex::EventType::PowerAll || e.type == dccex::EventType::PowerTrack ||
       e.type == dccex::EventType::PowerRole) {
     on_power(e);
@@ -1087,8 +1091,25 @@ void Throttle::set_power(dnt::Power power) noexcept {
   touch();
 }
 
+void Throttle::set_station(std::uint16_t major, std::uint16_t minor, std::uint16_t patch,
+                           dccex::StringView text) noexcept {
+  char next[kPromptSize];
+  std::size_t pos = 0;
+  next[0] = '\0';
+  for (std::size_t k = 0; k < text.size(); ++k) append(next, sizeof next, pos, text[k]);
+  // The description carries the version, so it alone says whether anything changed.
+  if (same_text(next, view_.station)) return;
+  std::uint16_t* v = view_.station_version;
+  v[0] = major;
+  v[1] = minor;
+  v[2] = patch;
+  for (std::size_t k = 0; k <= pos; ++k) view_.station[k] = next[k];
+  touch();
+}
+
 void Throttle::set_connected(bool connected) noexcept {
   framer_.reset();
+  if (!connected) set_station(0, 0, 0, dccex::StringView());
   if (!connected && prog_op_ != ProgOp::None) end_prog("connection lost");
   tracks_known_ = 0;  // every track's bit is set again when it is next reported
   set_power(Power::Unknown);

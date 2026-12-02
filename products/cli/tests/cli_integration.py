@@ -64,13 +64,14 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
         log_path = os.path.join(tmp, "commands.txt")
+        settings_path = os.path.join(tmp, "config", "dnt-cli", "settings")
         station = subprocess.Popen(
             [sys.executable, station_script, "--port", "0", "--log", log_path],
             stdout=subprocess.PIPE, text=True)
         try:
             port = station.stdout.readline().split()[1]
             result = subprocess.run(
-                [cli, "--host", "127.0.0.1", "--port", port],
+                [cli, "--host", "127.0.0.1", "--port", port, "--settings", settings_path],
                 input=SCRIPT, capture_output=True, text=True, timeout=30)
         finally:
             station.terminate()
@@ -88,6 +89,7 @@ def main():
 
         for text in [
             f"connected to 127.0.0.1:{port}",
+            "station: DCC-EX V-5.6.6 / FAKE / NONE G-0000000",
             "A 3 fwd 5 [F] | B --- | online",
             "A 3 rev 0 [R] | B --- | online",
             "A 3 rev 0 [R] | B 4014 fwd 2 [F] | online, power on",
@@ -104,6 +106,31 @@ def main():
         ]:
             if text not in output:
                 failures.append(f"output is missing: {text}")
+
+        # Settings: saved by the session above, read back by the next one.
+        try:
+            with open(settings_path) as f:
+                if "route 2 train\n" not in f.read():
+                    failures.append("settings file is missing route 2 train")
+        except OSError as e:
+            failures.append(f"settings file not written: {e}")
+        again = subprocess.run([cli, "--settings", settings_path], input="settings\nquit\n",
+                               capture_output=True, text=True, timeout=30)
+        for text in ["to train: F2", f"saved in {settings_path}"]:
+            if text not in again.stdout:
+                failures.append(f"second session output is missing: {text}")
+
+        # A bad settings file is reported, not used, and not overwritten.
+        bad = "route 99 train\n"
+        with open(settings_path, "w") as f:
+            f.write(bad)
+        third = subprocess.run([cli, "--settings", settings_path], input="route 4 train\nquit\n",
+                               capture_output=True, text=True, timeout=30)
+        if "line 1: route: function must be 0 to 28" not in third.stdout:
+            failures.append(f"bad settings file not reported: {third.stdout}")
+        with open(settings_path) as f:
+            if f.read() != bad:
+                failures.append("bad settings file was overwritten")
 
     for f in failures:
         print("FAIL:", f)

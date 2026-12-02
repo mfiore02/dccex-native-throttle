@@ -53,6 +53,17 @@ bool apply_setting(const Command& command, dnt::Settings& settings);
 // The settings on one line, for `settings` and after a change.
 std::string format_settings(const dnt::Settings& settings);
 
+// A settings file: the route and button commands that rebuild `settings`.
+std::string settings_file_text(const dnt::Settings& settings);
+
+// Reads a settings file over the defaults. On a bad line, returns false with
+// `error` naming it, and leaves `settings` unchanged.
+bool load_settings(const std::string& text, dnt::Settings& settings, std::string& error);
+
+// $XDG_CONFIG_HOME/dnt-cli/settings, else $HOME/.config/dnt-cli/settings;
+// empty if neither is set.
+std::string default_settings_path(const char* xdg_config_home, const char* home);
+
 // One line per command, for `help`.
 const char* command_help();
 

@@ -256,4 +256,66 @@ TEST_CASE("settings are printed on one line") {
   CHECK(cli::format_settings(s) == "horn F2 momentary | bell F1 momentary | fa F0 latching | fb F3 latching | to train: F5 F28");
 }
 
+TEST_CASE("settings files: the same commands, defaults first, then train routes") {
+  Settings s;
+  s.set_route(5, Route::Train);
+  s.set_route(28, Route::Train);
+  s.bell = {7, true};
+  CHECK(cli::settings_file_text(s) ==
+        "# dnt-cli settings: the same route and button commands you can type.\n"
+        "# Rewritten whenever a setting changes.\n"
+        "button horn 2 momentary\n"
+        "button bell 7 momentary\n"
+        "button fa 0 latching\n"
+        "button fb 3 latching\n"
+        "route 5 train\n"
+        "route 28 train\n");
+}
+
+TEST_CASE("a settings file reads back to the same settings") {
+  Settings s;
+  s.set_route(0, Route::Train);
+  s.horn = {9, false};
+  s.function_b = {28, true};
+  Settings loaded;
+  std::string error;
+  REQUIRE(cli::load_settings(cli::settings_file_text(s), loaded, error));
+  CHECK(error.empty());
+  CHECK(loaded.horn.function == 9);
+  CHECK_FALSE(loaded.horn.momentary);
+  CHECK(loaded.function_b.function == 28);
+  CHECK(loaded.function_b.momentary);
+  CHECK(loaded.train_functions == s.train_functions);
+}
+
+TEST_CASE("a settings file may be partial, with blank lines and comments") {
+  Settings loaded;
+  loaded.set_route(3, Route::Train);  // replaced: loading starts from the defaults
+  std::string error;
+  REQUIRE(cli::load_settings("\n# mine\nroute 8 train   # sound mute\n\n", loaded, error));
+  CHECK(loaded.route(8) == Route::Train);
+  CHECK(loaded.route(3) == Route::Lead);
+  CHECK(loaded.horn.function == 2);
+}
+
+TEST_CASE("a bad line rejects the whole file and says which line") {
+  Settings loaded;
+  loaded.set_route(3, Route::Train);
+  std::string error;
+  CHECK_FALSE(cli::load_settings("route 8 train\nroute 99 train\n", loaded, error));
+  CHECK(error == "line 2: route: function must be 0 to 28");
+  CHECK(loaded.route(3) == Route::Train);  // unchanged
+  CHECK(loaded.route(8) == Route::Lead);
+  CHECK_FALSE(cli::load_settings("route 8 train\nturn a +3", loaded, error));
+  CHECK(error == "line 2: only route and button commands belong in a settings file");
+}
+
+TEST_CASE("where settings are kept by default") {
+  CHECK(cli::default_settings_path("/x/config", "/home/m") == "/x/config/dnt-cli/settings");
+  CHECK(cli::default_settings_path(nullptr, "/home/m") == "/home/m/.config/dnt-cli/settings");
+  CHECK(cli::default_settings_path("", "/home/m") == "/home/m/.config/dnt-cli/settings");
+  CHECK(cli::default_settings_path(nullptr, nullptr).empty());
+  CHECK(cli::default_settings_path("", "").empty());
+}
+
 }  // TEST_SUITE

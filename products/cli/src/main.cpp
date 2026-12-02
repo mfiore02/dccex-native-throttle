@@ -2,7 +2,7 @@
 // a DCC-EX command station, and drives the throttle core from the keyboard
 // (live keys) or from a script on standard input.
 //
-//   dnt-cli [--host <host> --port <port>]
+//   dnt-cli [--host <host> --port <port>] [--settings <file>]
 //
 // Interactive when standard input is a terminal; otherwise every line of
 // standard input is a typed command, which makes sessions scriptable.
@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -24,6 +25,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -267,6 +270,11 @@ private:
     shown_cab_ = live_.selected();
     shown_text_ = editor_.text();
 
+    if (shown_station_ != view.station) {
+      shown_station_ = view.station;
+      if (!shown_station_.empty()) print_line("station: " + shown_station_);  // redraws
+    }
+
     const bool live = g_terminal.interactive();
     const std::string status = cli::format_status(view, live_.selected(), live);
     if (!live) {
@@ -275,6 +283,45 @@ private:
       return;
     }
     out("\r\x1b[2K" + (prompt_open_ ? ":" + editor_.text() : status));
+  }
+
+  // Reads the settings file, if there is one. A file with a bad line is
+  // left alone: defaults are used and nothing is saved this session.
+  void load_settings_file() {
+    if (settings_path_.empty()) return;
+    std::ifstream in(settings_path_);
+    if (!in) return;  // none yet: the defaults
+    std::ostringstream text;
+    text << in.rdbuf();
+    dnt::Settings s;
+    std::string error;
+    if (!cli::load_settings(text.str(), s, error) || !throttle_.set_settings(s)) {
+      print_line("! " + settings_path_ + ": " + (error.empty() ? "refused" : error) +
+                 "; using defaults, and not saving settings this session");
+      settings_path_.clear();
+    }
+  }
+
+  // Writes the settings file whole: to a temporary file, then renamed over
+  // the old one, so it is never left half written.
+  void save_settings() {
+    if (settings_path_.empty()) return;
+    for (std::string::size_type slash = settings_path_.find('/', 1); slash != std::string::npos;
+         slash = settings_path_.find('/', slash + 1)) {
+      ::mkdir(settings_path_.substr(0, slash).c_str(), 0755);  // existing folders are fine
+    }
+    const std::string temp = settings_path_ + ".tmp";
+    {
+      std::ofstream out_file(temp, std::ios::trunc);
+      out_file << cli::settings_file_text(throttle_.settings());
+      if (!out_file.flush()) {
+        print_line("! could not write " + temp);
+        return;
+      }
+    }
+    if (std::rename(temp.c_str(), settings_path_.c_str()) != 0) {
+      print_line("! could not save " + settings_path_ + ": " + std::strerror(errno));
+    }
   }
 
   void connect_now(std::uint32_t now) {
@@ -354,10 +401,12 @@ private:
         cli::apply_setting(c, s);
         if (!throttle_.set_settings(s)) print_line("! settings refused");
         print_line(cli::format_settings(throttle_.settings()));
+        save_settings();
         break;
       }
       case Kind::Settings:
         print_line(cli::format_settings(throttle_.settings()));
+        print_line(settings_path_.empty() ? "settings are not saved" : "saved in " + settings_path_);
         break;
       case Kind::Recent:
         for (const std::string& line : split_lines(cli::format_recent(throttle_.view()) + "\n")) print_line(line);
@@ -502,20 +551,28 @@ private:
   dnt::Cab shown_cab_ = dnt::Cab::A;
   std::string shown_text_;
   std::string last_printed_status_;
+  std::string shown_station_;
+  std::string settings_path_;
 };
 
 int App::run(int argc, char** argv) {
   std::string host;
   long port = 0;
+  settings_path_ = cli::default_settings_path(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"));
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg == "--host" && i + 1 < argc) {
+    if (arg == "--settings" && i + 1 < argc) {
+      settings_path_ = argv[++i];
+    } else if (arg == "--host" && i + 1 < argc) {
       host = argv[++i];
     } else if (arg == "--port" && i + 1 < argc) {
       port = std::strtol(argv[++i], nullptr, 10);
     } else if (arg == "--help" || arg == "-h") {
-      out("usage: dnt-cli [--host <host> --port <port>]\n"
-          "Interactive on a terminal; otherwise reads typed commands from standard input.\n\n");
+      out("usage: dnt-cli [--host <host> --port <port>] [--settings <file>]\n"
+          "Interactive on a terminal; otherwise reads typed commands from standard input.\n"
+          "Settings are kept in " +
+          (settings_path_.empty() ? std::string("$HOME/.config/dnt-cli/settings") : settings_path_) +
+          " unless --settings names another file.\n\n");
       out(cli::command_help());
       return 0;
     } else {
@@ -544,6 +601,8 @@ int App::run(int argc, char** argv) {
               : "keyboard: no key-release reporting; inferring releases from auto-repeat\r\n");
     out("Up/Down speed, Tab cab, f/n/r direction, h horn, : command, help for more, Ctrl-C quits\r\n");
   }
+
+  load_settings_file();
 
   std::uint32_t now = now_ms();
   throttle_.tick(now);

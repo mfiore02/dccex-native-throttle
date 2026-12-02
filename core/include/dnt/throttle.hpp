@@ -132,6 +132,10 @@ struct View {
   CabView cabs[kCabCount];
   bool connected = false;
   Power power = Power::Unknown;
+  // The command station, as `<s>` reports it: its version, and its own
+  // description ("DCC-EX V-5.6.6 / MEGA / ..."), cut to fit. Empty until known.
+  std::uint16_t station_version[3] = {};  // major, minor, patch
+  char station[kPromptSize] = {};
   RecentTrain recent[kRecentCapacity];
   std::uint8_t recent_count = 0;
   char prompt[kPromptSize] = {};
@@ -233,6 +237,7 @@ private:
   void layout_stop() noexcept;
   void on_power(const dccex::Event& e) noexcept;
   void set_power(dnt::Power power) noexcept;
+  void set_station(std::uint16_t major, std::uint16_t minor, std::uint16_t patch, dccex::StringView text) noexcept;
   void on_digits_step(char key) noexcept;
   void finish_address(std::uint16_t address) noexcept;
   void on_message(dccex::StringView message) noexcept;

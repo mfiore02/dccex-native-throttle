@@ -435,6 +435,41 @@ TEST_CASE("a power report changes the revision") {
 
 }  // TEST_SUITE
 
+TEST_SUITE("command station") {
+
+TEST_CASE("the station's version and description come from its status reply") {
+  Rig rig;
+  CHECK(rig.throttle.view().station[0] == '\0');
+  const auto before = rig.throttle.view().revision;
+  rig.reply("<iDCC-EX V-5.6.6 / MEGA / STANDARD_MOTOR_SHIELD G-75ab2ab>\n");
+  const auto& v = rig.throttle.view();
+  CHECK(v.station_version[0] == 5);
+  CHECK(v.station_version[1] == 6);
+  CHECK(v.station_version[2] == 6);
+  CHECK(std::string(v.station) == "DCC-EX V-5.6.6 / MEGA / STANDARD_MOTOR_");  // cut to fit
+  CHECK(v.revision != before);
+}
+
+TEST_CASE("the same report again does not change the revision") {
+  Rig rig;
+  rig.reply("<iDCC-EX V-5.6.6 / FAKE>\n");
+  const auto before = rig.throttle.view().revision;
+  rig.reply("<iDCC-EX V-5.6.6 / FAKE>\n");
+  CHECK(rig.throttle.view().revision == before);
+}
+
+TEST_CASE("the station is forgotten on disconnect") {
+  Rig rig;
+  rig.reply("<iDCC-EX V-5.6.6 / FAKE>\n");
+  rig.throttle.set_connected(false);
+  CHECK(rig.throttle.view().station[0] == '\0');
+  CHECK(rig.throttle.view().station_version[0] == 0);
+  CHECK(rig.throttle.view().station_version[1] == 0);
+  CHECK(rig.throttle.view().station_version[2] == 0);
+}
+
+}  // TEST_SUITE
+
 TEST_SUITE("emergency stops") {
 
 TEST_CASE("the encoder button stops that cab's loco at once") {

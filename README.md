@@ -95,7 +95,8 @@ Keypad entries worth knowing (the spec has the full grammar):
 
 Functions go to a consist's lead unless routed to the whole train. `:route 8 train` sends F8 to
 every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings, and `:recent` lists the recent trains.
-The CLI doesn't save settings yet.
+Settings are saved in `~/.config/dnt-cli/settings` (or `$XDG_CONFIG_HOME/dnt-cli/settings`) as the same
+`route` and `button` commands, so the file can be edited by hand; `--settings <file>` uses another file.
 
 Programming results show on the status line ("Reading CV 29...", then "CV 29 = 6") until the next
 keypad key. The programming track does one operation at a time.

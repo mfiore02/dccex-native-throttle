@@ -236,6 +236,51 @@ std::string format_settings(const dnt::Settings& settings) {
   return s;
 }
 
+std::string settings_file_text(const dnt::Settings& settings) {
+  const auto button = [](const char* name, const dnt::ButtonFunction& b) {
+    return std::string("button ") + name + ' ' + std::to_string(b.function) +
+           (b.momentary ? " momentary\n" : " latching\n");
+  };
+  std::string s =
+      "# dnt-cli settings: the same route and button commands you can type.\n"
+      "# Rewritten whenever a setting changes.\n";
+  s += button("horn", settings.horn) + button("bell", settings.bell) + button("fa", settings.function_a) +
+       button("fb", settings.function_b);
+  for (std::uint8_t f = 0; f <= dnt::kMaxFunction; ++f) {
+    if (settings.route(f) == dnt::Route::Train) s += "route " + std::to_string(f) + " train\n";
+  }
+  return s;
+}
+
+bool load_settings(const std::string& text, dnt::Settings& settings, std::string& error) {
+  dnt::Settings loaded;
+  std::istringstream lines(text);
+  std::string line;
+  for (int number = 1; std::getline(lines, line); ++number) {
+    const Command c = parse_command(line);
+    if (c.kind == Command::Kind::Empty) continue;
+    if (c.kind == Command::Kind::Error) {
+      error = "line " + std::to_string(number) + ": " + c.text;
+      return false;
+    }
+    if (!apply_setting(c, loaded)) {
+      error = "line " + std::to_string(number) + ": only route and button commands belong in a settings file";
+      return false;
+    }
+  }
+  settings = loaded;
+  error.clear();
+  return true;
+}
+
+std::string default_settings_path(const char* xdg_config_home, const char* home) {
+  if (xdg_config_home != nullptr && *xdg_config_home != '\0') {
+    return std::string(xdg_config_home) + "/dnt-cli/settings";
+  }
+  if (home != nullptr && *home != '\0') return std::string(home) + "/.config/dnt-cli/settings";
+  return std::string();
+}
+
 const char* command_help() {
   return
       "turn a|b <detents>        turn a cab's speed encoder, e.g. turn a +3\n"
