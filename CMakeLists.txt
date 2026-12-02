@@ -37,6 +37,7 @@ if(DNT_BUILD_TESTS)
 endif()
 
 add_subdirectory(core)
+add_subdirectory(ui)
 
 # The desktop CLI needs a POSIX terminal and sockets (Linux, macOS). It is
 # on by default for host builds and off when cross-compiling for a board.

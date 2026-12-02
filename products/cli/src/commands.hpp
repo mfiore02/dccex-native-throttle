@@ -26,6 +26,7 @@ struct Command {
     Button,      // `button`, `function`, `momentary`
     Settings,
     Recent,
+    Screen,
     Error,       // `text`: what was wrong
   };
 

@@ -2,7 +2,7 @@
 // a DCC-EX command station, and drives the throttle core from the keyboard
 // (live keys) or from a script on standard input.
 //
-//   dnt-cli [--host <host> --port <port>] [--settings <file>]
+//   dnt-cli [--host <host> --port <port>] [--settings <file>] [--display]
 //
 // Interactive when standard input is a terminal; otherwise every line of
 // standard input is a typed command, which makes sessions scriptable.
@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
@@ -31,6 +32,7 @@
 #include <vector>
 
 #include "commands.hpp"
+#include "display.hpp"
 #include "dccex/framer.hpp"
 #include "dnt/throttle.hpp"
 #include "keys.hpp"
@@ -94,7 +96,26 @@ public:
     protocol_ = true;
   }
 
+  // Display mode: the alternate screen, cursor hidden. restore() leaves it.
+  void enter_display() {
+    out("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
+    display_ = true;
+  }
+
+  // The terminal's size, or 0 x 0 if it cannot be read.
+  void size(int& columns, int& rows) const {
+    winsize ws{};
+    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) {
+      columns = ws.ws_col;
+      rows = ws.ws_row;
+    } else {
+      columns = rows = 0;
+    }
+  }
+
   void restore() {
+    if (display_) out("\x1b[?25h\x1b[?1049l");
+    display_ = false;
     if (protocol_) out(cli::sequences::kDisableProtocol);
     protocol_ = false;
     if (raw_) {
@@ -108,6 +129,7 @@ private:
   bool interactive_ = false;
   bool raw_ = false;
   bool protocol_ = false;
+  bool display_ = false;
   termios saved_{};
 };
 
@@ -251,6 +273,12 @@ private:
   }
 
   void print_line(const std::string& line) {
+    if (display_) {
+      messages_.push_back(line);
+      if (messages_.size() > 50) messages_.pop_front();
+      redraw(/*force=*/true);
+      return;
+    }
     if (g_terminal.interactive()) {
       out("\r\x1b[2K" + line + "\r\n");
       redraw(/*force=*/true);
@@ -259,7 +287,34 @@ private:
     }
   }
 
+  // Display mode: builds the whole frame and writes it if it changed.
+  void redraw_display() {
+    int columns = 0;
+    int rows = 0;
+    g_terminal.size(columns, rows);
+    std::string frame = "\x1b[H";
+    if (columns < cli::kDisplayColumns || rows < cli::kDisplayRows) {
+      frame += cli::too_small_message(columns, rows) + "\x1b[J";
+    } else {
+      controls_.selected = live_.selected();
+      const auto lines = cli::display_frame(throttle_.view(), controls_, editor_.text(), prompt_open_, messages_);
+      for (std::size_t i = 0; i < lines.size(); ++i) {
+        frame += lines[i] + "\x1b[K";
+        if (i + 1 < lines.size()) frame += "\r\n";
+      }
+      frame += "\x1b[J";
+    }
+    if (frame == last_frame_) return;
+    last_frame_ = frame;
+    out(frame);
+  }
+
   void redraw(bool force) {
+    if (display_) {
+      if (force) last_frame_.clear();
+      redraw_display();
+      return;
+    }
     const auto& view = throttle_.view();
     if (!force && view.revision == shown_revision_ && prompt_open_ == shown_prompt_ &&
         live_.selected() == shown_cab_ && editor_.text() == shown_text_) {
@@ -408,6 +463,12 @@ private:
         print_line(cli::format_settings(throttle_.settings()));
         print_line(settings_path_.empty() ? "settings are not saved" : "saved in " + settings_path_);
         break;
+      case Kind::Screen: {
+        dnt::ui::Framebuffer fb;
+        dnt::ui::render(throttle_.view(), fb);
+        for (const std::string& line : cli::oled_rows(fb)) print_line(line);
+        break;
+      }
       case Kind::Recent:
         for (const std::string& line : split_lines(cli::format_recent(throttle_.view()) + "\n")) print_line(line);
         break;
@@ -452,7 +513,12 @@ private:
         continue;
       }
       const auto r = live_.on_key(e);
-      for (const auto& in : r.inputs) throttle_.handle(in);
+      for (const auto& in : r.inputs) {
+        throttle_.handle(in);
+        if (in.type == dnt::Input::Type::Press || in.type == dnt::Input::Type::Release) {
+          controls_.held[static_cast<int>(in.cab)][static_cast<int>(in.button)] = in.type == dnt::Input::Type::Press;
+        }
+      }
       if (r.open_prompt) prompt_open_ = true;
       if (r.quit) quit_ = true;
     }
@@ -552,6 +618,10 @@ private:
   std::string shown_text_;
   std::string last_printed_status_;
   std::string shown_station_;
+  bool display_ = false;
+  cli::Controls controls_;
+  std::deque<std::string> messages_;
+  std::string last_frame_;
   std::string settings_path_;
 };
 
@@ -561,18 +631,21 @@ int App::run(int argc, char** argv) {
   settings_path_ = cli::default_settings_path(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"));
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg == "--settings" && i + 1 < argc) {
+    if (arg == "--display") {
+      display_ = true;
+    } else if (arg == "--settings" && i + 1 < argc) {
       settings_path_ = argv[++i];
     } else if (arg == "--host" && i + 1 < argc) {
       host = argv[++i];
     } else if (arg == "--port" && i + 1 < argc) {
       port = std::strtol(argv[++i], nullptr, 10);
     } else if (arg == "--help" || arg == "-h") {
-      out("usage: dnt-cli [--host <host> --port <port>] [--settings <file>]\n"
+      out("usage: dnt-cli [--host <host> --port <port>] [--settings <file>] [--display]\n"
           "Interactive on a terminal; otherwise reads typed commands from standard input.\n"
           "Settings are kept in " +
           (settings_path_.empty() ? std::string("$HOME/.config/dnt-cli/settings") : settings_path_) +
-          " unless --settings names another file.\n\n");
+          " unless --settings names another file.\n"
+          "--display draws the throttle's screen and controls full screen (132 x 40 or larger).\n\n");
       out(cli::command_help());
       return 0;
     } else {
@@ -592,14 +665,22 @@ int App::run(int argc, char** argv) {
 
   g_terminal.enter_raw();
   std::atexit(restore_terminal);
+  if (display_ && !g_terminal.interactive()) {
+    g_terminal.restore();
+    out("--display needs a terminal\n");
+    return 2;
+  }
 
   if (g_terminal.interactive()) {
     const bool kitty = probe_protocol();
     if (kitty) g_terminal.enable_protocol();
     held_ = cli::HeldKeys(/*infer_releases=*/!kitty, cli::kLiveHeldKeys);
-    out(kitty ? "keyboard: key releases reported by the terminal\r\n"
-              : "keyboard: no key-release reporting; inferring releases from auto-repeat\r\n");
-    out("Up/Down speed, Tab cab, f/n/r direction, h horn, : command, help for more, Ctrl-C quits\r\n");
+    if (display_) g_terminal.enter_display();
+    print_line(kitty ? "keyboard: key releases reported by the terminal"
+                     : "keyboard: no key-release reporting; inferring releases from auto-repeat");
+    if (!display_) {
+      print_line("Up/Down speed, Tab cab, f/n/r direction, h horn, : command, help for more, Ctrl-C quits");
+    }
   }
 
   load_settings_file();

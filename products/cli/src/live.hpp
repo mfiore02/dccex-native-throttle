@@ -28,6 +28,9 @@ public:
 
 private:
   dnt::Cab selected_ = dnt::Cab::A;
+  // The cab each button was pressed on, so its release goes there even if
+  // Tab has changed the selection meanwhile. Indexed by dnt::Button.
+  dnt::Cab pressed_on_[6] = {};
 };
 
 // The one-line typed-command prompt opened by ':'.

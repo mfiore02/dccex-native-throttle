@@ -2,11 +2,12 @@
 
 add_library(dnt_cli_lib STATIC
   src/commands.cpp
+  src/display.cpp
   src/keys.cpp
   src/live.cpp
   src/status.cpp)
 target_include_directories(dnt_cli_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dnt_cli_lib PUBLIC dnt::core)
+target_link_libraries(dnt_cli_lib PUBLIC dnt::core dnt::ui)
 target_compile_options(dnt_cli_lib PRIVATE ${DNT_WARNINGS})
 
 add_executable(dnt-cli src/main.cpp)
@@ -17,6 +18,7 @@ if(DNT_BUILD_TESTS)
   add_executable(dnt_cli_tests
     tests/main.cpp
     tests/commands_test.cpp
+    tests/display_test.cpp
     tests/keys_test.cpp
     tests/live_test.cpp
     tests/status_test.cpp)

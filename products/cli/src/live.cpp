@@ -51,8 +51,12 @@ LiveResult LiveKeys::on_key(const KeyEvent& event) {
   const char c = key.ch;
   dnt::Button button;
   if (button_for(c, button)) {
-    if (press) r.inputs.push_back(dnt::Input::press(button, selected_));
-    if (release) r.inputs.push_back(dnt::Input::release(button, selected_));
+    dnt::Cab& cab = pressed_on_[static_cast<int>(button)];
+    if (press) {
+      cab = selected_;
+      r.inputs.push_back(dnt::Input::press(button, cab));
+    }
+    if (release) r.inputs.push_back(dnt::Input::release(button, cab));
   } else if (c == '!') {
     if (press) r.inputs.push_back(dnt::Input::press(dnt::Button::EmergencyStop));
     if (release) r.inputs.push_back(dnt::Input::release(dnt::Button::EmergencyStop));

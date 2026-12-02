@@ -4,8 +4,9 @@ A WiFi handheld throttle for [DCC-EX](https://dcc-ex.com) layouts, speaking the 
 protocol through [libdccex](https://github.com/mfiore02/libdccex). It has physical controls for two
 trains at once, and can run more by swapping locos in and out of its two cabs.
 
-The throttle's behavior lives in a hardware-independent **core**. Several **products** are built
-from it:
+The throttle's behavior lives in a hardware-independent **core**; how its 128 × 64 OLED looks lives
+in a **ui** library that draws the core's view into a framebuffer. Both are freestanding and
+heap-free. Several **products** are built from them:
 
 - **CLI:** runs on a desktop, connects to the layout over TCP, and stands in for the physical
   controls with typed commands, so every feature can be built and tested without hardware.
@@ -15,8 +16,10 @@ This is not an official DCC-EX project.
 
 ## Status
 
-Early development. The core handles loco assignment from the keypad, speed and direction, and
-connection and resynchronization; the CLI drives it from the keyboard or a script. The design is in [`docs/spec.typ`](docs/spec.typ); build the PDF
+The MVP's behavior is complete in the core and the CLI: speed and direction, consists, functions,
+emergency stops, track power, recent trains, programming on the main and the programming track,
+and saved settings. The CLI's display mode shows the OLED screen exactly as the Pico will draw it.
+The Pico product is next. The design is in [`docs/spec.typ`](docs/spec.typ); build the PDF
 with [Typst](https://typst.app): `typst compile docs/spec.typ`.
 
 ## Building and testing
@@ -97,6 +100,22 @@ Functions go to a consist's lead unless routed to the whole train. `:route 8 tra
 every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings, and `:recent` lists the recent trains.
 Settings are saved in `~/.config/dnt-cli/settings` (or `$XDG_CONFIG_HOME/dnt-cli/settings`) as the same
 `route` and `button` commands, so the file can be edited by hand; `--settings <file>` uses another file.
+
+### Display mode
+
+`--display` runs the CLI full screen as the physical throttle: the OLED drawn pixel for pixel by the
+same ui code the Pico uses, and beneath it each cab's lever and held buttons, the key legend, the
+`:` command line and recent messages. It needs a terminal of at least 132 × 40.
+
+```sh
+./build/native/products/cli/dnt-cli --host localhost --port 2560 --display
+```
+
+In scripts, `screen` prints the display as half-block characters. To look at the layout as images,
+`build/native/ui/dnt_ui_snapshots <dir>` renders the test scenarios as PBM files and
+`tools/oled_png.py <dir>/*.pbm <dir>` turns them into PNGs that look like the panel.
+
+### Programming
 
 Programming results show on the status line ("Reading CV 29...", then "CV 29 = 6") until the next
 keypad key. The programming track does one operation at a time.

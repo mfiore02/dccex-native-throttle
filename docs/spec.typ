@@ -77,7 +77,8 @@ Licensing: software (`core/`, `products/`, `tools/`) is MIT, in `LICENSE`. Hardw
   [Layer], [Responsibility], [Where],
   [libdccex], [Framing, decoding and encoding DCC-EX messages.], [Separate repo],
   [Core], [What the throttle does: which loco each cab controls, speed and direction, functions, emergency stop, programming, keypad entry, what the display shows. Turns control inputs and decoded events into commands and display state.], [`core/`],
-  [Product], [Everything platform-specific: the event loop, the network connection, reading controls, drawing the display, storing settings, the clock.], [`products/*/`],
+  [UI], [How the display looks: draws the view into a 128 × 64 one-bit framebuffer, in the SSD1309's own memory layout. Shared, so the CLI shows exactly what the OLED will. Freestanding and heap-free, like the core.], [`ui/`],
+  [Product], [Everything platform-specific: the event loop, the network connection, reading controls, putting the framebuffer on a display or terminal, storing settings, the clock.], [`products/*/`],
 )
 
 == The core's boundary
@@ -104,7 +105,7 @@ The core never blocks, never reads a clock on its own, and never touches a socke
  controls ──▶│ Input ─┐                                 │
  network  ──▶│ bytes ─┼─▶ Core ──▶ command bytes ──────▶│──▶ network
  clock    ──▶│ tick  ─┘     │                          │
-             │              ├──▶ View ──▶ render ─────▶│──▶ display / terminal
+             │              ├──▶ View ──▶ ui ─▶ pixels ▶│──▶ display / terminal
              │              └──▶ Settings ──▶ save ───▶│──▶ flash / file
              └──────────────────────────────────────────┘
 ```
@@ -311,12 +312,41 @@ Two things keep this option open at little cost:
 
 = View model
 
-The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
+The view is the complete description of what the display shows. The `ui` layer turns it into pixels; the CLI and the Pico product only put those pixels somewhere. Neither decides what to show or how it looks.
 
 - Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning.
 - Throttle: connection state, track power (on, off, partial or unknown), the command station's version and description from `<s>` (forgotten on disconnect), the keypad prompt in progress, and the programming line: what a programming operation is doing, or its last result, with a busy flag. The programming track is shared, so this is not per cab.
 - The recent trains list, most recent first: each train's units and facings, its latest speed, direction and emergency stop, and which cab it is on, if any.
 - A change counter that increments whenever anything in the view changes.
+
+= Display
+
+A 2.42 inch SSD1309 OLED: 128 × 64 pixels, one bit each. Text is a 5 × 7 font in 6 × 8 cells, so a line holds 21 characters and the screen 8 lines. This is a first pass, to be tried in the CLI's display mode before the hardware exists.
+
+```
+ ┌────────────────────────────────────────────┐
+ │ PWR ON          PROG              ONLINE    │  status bar
+ ├──────────────────────┬─────────────────────┤
+ │ 3+4015r              │ 4014                │  the train
+ │  ▄▄  ▄▄▄             │   ▄▄                │
+ │   █    █  ▶          │  █  █  ◀            │  speed, 3× size,
+ │   █  ▄▄█             │  █  █               │  and direction
+ │  ▄█▄ ▄▄█             │   ▀▀                │
+ │ F0 1 3               │ ▌STOP▐              │  functions, or state
+ ├──────────────────────┴─────────────────────┤
+ │ Cab A address: 40                           │  prompt, or programming
+ │                                             │  (two lines, wrapped)
+ └────────────────────────────────────────────┘
+```
+
+- *Status bar:* track power ("PWR ON", "PWR OFF", "PWR PART", "PWR ?"), "PROG" while a programming-track operation is under way, and the connection, "ONLINE" or "OFFLINE". Plain text: reversed letters on the screen's top edge lose their tops, and there is no row to spare for a margin.
+- *Cabs:* cab A on the left and cab B on the right, matching the two encoders. Each shows:
+  - The train: its units joined by `+`, reversed units marked `r`. If that does not fit in 10 characters, the lead and a count: "4015 +3".
+  - Speed in digits three times the text size, and the direction as an arrow; "N" when the lever is in neutral; "?" until the station has reported the train's state.
+  - One line of state, most important first: "STOP" in reverse for an emergency stop, then "DRIFT", then "waiting" until the state is known, then the functions that are on ("F0 1 3"), cut short with ">" if they do not fit.
+  - An empty cab shows its name and "no train".
+- *Bottom two lines:* the keypad prompt while an entry is open, otherwise the programming line, wrapped at spaces.
+- The framebuffer is laid out as the SSD1309 expects (eight vertical pixels per byte, 128 bytes per page, 8 pages), so the Pico sends it unchanged.
 
 = CLI product
 
@@ -325,11 +355,12 @@ The view is the complete description of what the display shows. The CLI prints i
 - Runs on macOS and Linux as `dnt-cli --host <host> --port <port> [--settings <file>]`. Connects to JMRI's DCC++ over TCP server, or straight to a command station with WiFi, and reconnects every 2 seconds if the connection drops. Once connected it prints the station's description, e.g. "station: DCC-EX V-5.6.6 / MEGA / ...".
 - One thread, one `poll()` loop over standard input and the socket, calling the core exactly as the firmware's main loop will.
 - Two ways in. *Live keys* is the main interactive mode: single keystrokes act as the throttle's controls, with no Enter. *Typed commands* cover everything else and are what scripts use; in live mode, `:` opens a one-line prompt for them.
-- Later, a full-screen mode that draws the view the way the OLED will.
+- *Display mode* (`--display`): full screen, the OLED drawn pixel for pixel from the `ui` framebuffer with half-block characters (two pixels per character cell, so pixels come out square), and beneath it the controls as the physical throttle has them: each cab's lever, the buttons held, and the key legend. Live keys and `:` commands work as usual. It needs a terminal of at least 132 × 40; the CLI says so if the terminal is smaller.
+- `screen` prints the current display as text, for scripts and tests.
 
 == Live keys
 
-A cab is selected, and the control keys act on it. Lowercase letters are controls; digits, `*`, `#` and capital `A` to `D` are keypad keys, so the two never collide.
+A cab is selected, and the control keys act on it. Lowercase letters are controls; digits, `*`, `#` and capital `A` to `D` are keypad keys, so the two never collide. A button is released on the cab it was pressed on, even if Tab changed the selection while it was held, so a horn is never left sounding on the other cab.
 
 #table(
   columns: (auto, auto, 1fr),

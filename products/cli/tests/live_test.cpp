@@ -91,6 +91,16 @@ TEST_CASE("button keys press and release the selected cab's buttons") {
   }
 }
 
+TEST_CASE("a button is released on the cab it was pressed on, even after Tab") {
+  LiveKeys live;
+  expect_inputs(live, press(ch('h')), {Input::press(Button::Horn, Cab::A)});
+  live.on_key(press(tab()));  // cab B selected while the horn is held
+  expect_inputs(live, release(ch('h')), {Input::release(Button::Horn, Cab::A)});
+  expect_inputs(live, press(ch('h')), {Input::press(Button::Horn, Cab::B)});
+  live.on_key(press(tab()));
+  expect_inputs(live, release(ch('h')), {Input::release(Button::Horn, Cab::B)});
+}
+
 TEST_CASE("! is the layout emergency stop") {
   LiveKeys live;
   expect_inputs(live, press(ch('!')), {Input::press(Button::EmergencyStop)});

@@ -37,6 +37,7 @@ key D33
 wait 200
 key D2A3#4##
 wait 200
+screen
 view
 quit
 """
@@ -106,6 +107,13 @@ def main():
         ]:
             if text not in output:
                 failures.append(f"output is missing: {text}")
+
+        # `screen` printed the display: 32 rows of 128 half-block characters.
+        oled = [l for l in result.stdout.splitlines() if len(l) == 128 and set(l) <= set(" \u2580\u2584\u2588")]
+        if len(oled) != 32:
+            failures.append(f"screen printed {len(oled)} display rows, not 32")
+        elif not any("\u2588" in l for l in oled):
+            failures.append("screen printed a blank display")
 
         # Settings: saved by the session above, read back by the next one.
         try:

@@ -218,6 +218,11 @@ TEST_CASE("assign a button to a function") {
   check_error("button horn 2 sticky");
 }
 
+TEST_CASE("screen prints the display") {
+  CHECK(parse_command("screen").kind == Kind::Screen);
+  check_error("screen now");
+}
+
 TEST_CASE("recent prints the list") {
   CHECK(parse_command("recent").kind == Kind::Recent);
   check_error("recent 3");
