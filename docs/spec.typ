@@ -278,7 +278,7 @@ The keypad drives every action that is not a dedicated control. The four letter 
 
 === Future: on-screen menus with a navigation stick
 
-Worth exploring: a five-way navigation switch (up, down, left, right, press) alongside or instead of the keypad. Every action could then live in on-screen menus, chosen by moving a highlight, instead of in key sequences that have to be remembered. The recent trains list, consist building, function toggles and programming would all become lists to scroll through.
+Worth exploring: a five-way navigation switch (up, down, left, right, press) alongside the keypad, not replacing it. The keypad stays the fast path for anything with a number in it; the menus make the rest discoverable, chosen by moving a highlight instead of from key sequences that have to be remembered. The recent trains list, consist building, function toggles and programming would all become lists to scroll through.
 
 Two things keep this option open at little cost:
 
@@ -427,7 +427,6 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   inset: 5pt,
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
-  [Keypad], [Review the prototype grammar in the CLI.],
-  [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside or instead of the keypad.],
+  [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside the keypad.],
   [Button assignments], [One set for the whole throttle, or per loco.],
 )
