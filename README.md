@@ -88,10 +88,17 @@ Keypad entries worth knowing (the spec has the full grammar):
 | `C` cab function `#` | Toggle a function, e.g. `CA5#` toggles F5 on cab A |
 | `D5` cab address `#` facing | Add a unit to a consist: facing `1` same way, `2` reversed |
 | `D6` cab address `#` | Remove a unit from a consist |
+| `D2` cab CV `#` value `#` `#` | Program on the main: writes a CV on the cab's loco (a consist's lead); the last `#` confirms |
+| `D3` then `1` CV `#` | Programming track: read a CV |
+| `D3` then `2` CV `#` value `#` | Programming track: write a CV |
+| `D3` then `3` / `4` address `#` | Programming track: read / write the address |
 
 Functions go to a consist's lead unless routed to the whole train. `:route 8 train` sends F8 to
 every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings, and `:recent` lists the recent trains.
 The CLI doesn't save settings yet.
+
+Programming results show on the status line ("Reading CV 29...", then "CV 29 = 6") until the next
+keypad key. The programming track does one operation at a time.
 
 Terminals that support the kitty keyboard protocol, including iTerm2, Ghostty, kitty and WezTerm,
 report key releases, so the horn sounds exactly as long as `h` is held. Elsewhere the CLI infers

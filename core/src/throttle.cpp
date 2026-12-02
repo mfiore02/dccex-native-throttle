@@ -10,6 +10,8 @@ constexpr std::uint8_t kMaxSpeed = 126;
 constexpr std::uint16_t kMaxAddress = 10239;
 constexpr std::uint32_t kSpeedIntervalMs = 50;    // minimum gap between speed commands per cab
 constexpr std::uint32_t kEntryTimeoutMs = 10000;  // abandon a keypad entry after this idle time
+constexpr std::uint32_t kProgTimeoutMs = 15000;   // give up on a programming-track reply
+constexpr std::uint16_t kMaxCv = 1024;
 
 constexpr std::size_t index(Cab c) noexcept { return static_cast<std::size_t>(c); }
 constexpr char cab_letter(std::size_t i) noexcept { return i == 0 ? 'A' : 'B'; }
@@ -32,6 +34,30 @@ bool same_text(const char* a, const char* b) noexcept {
   }
   return *a == *b;
 }
+
+void append_number(char* buf, std::size_t size, std::size_t& pos, std::uint32_t n) noexcept {
+  char digits[10];
+  std::size_t count = 0;
+  do {
+    digits[count++] = static_cast<char>('0' + n % 10);
+    n /= 10;
+  } while (n != 0);
+  while (count > 0) append(buf, size, pos, digits[--count]);
+}
+
+// A line of text built in place: Text() << "CV " << 29 << " = " << 6.
+struct Text {
+  char buf[kPromptSize] = {};
+  std::size_t pos = 0;
+  Text& operator<<(const char* s) noexcept {
+    append(buf, sizeof buf, pos, s);
+    return *this;
+  }
+  Text& operator<<(std::uint32_t n) noexcept {
+    append_number(buf, sizeof buf, pos, n);
+    return *this;
+  }
+};
 
 // Whether a recent entry is exactly these units and facings.
 bool same_train(const RecentTrain& t, const Unit* units, std::size_t count) noexcept {
@@ -94,11 +120,20 @@ void Throttle::on_lever(std::size_t i, Direction lever) noexcept {
 
 void Throttle::on_key(char key) noexcept {
   last_key_ms_ = now_;
+  if (!view_.program_busy) set_program("", false);  // a result stays until the next key
 
   // In a step that asks for a cab, A and B choose it.
   if (entry_ == Entry::PickCab && (key == 'A' || key == 'B')) {
-    entry_cab_ = key == 'A' ? 0 : 1;
-    start_entry(purpose_ == Purpose::Function ? Entry::FunctionNumber : Entry::UnitAddress);
+    const std::size_t c = key == 'A' ? 0 : 1;
+    if (purpose_ == Purpose::Pom && cab(c).unit_count == 0) {
+      entry_error_ = c == 0 ? "no train on A" : "no train on B";
+      update_prompt();
+      return;
+    }
+    entry_cab_ = c;
+    start_entry(purpose_ == Purpose::Function ? Entry::FunctionNumber
+                : purpose_ == Purpose::Pom    ? Entry::CvNumber
+                                              : Entry::UnitAddress);
     return;
   }
   // Otherwise a letter starts a new entry, except that the same cab's key
@@ -147,6 +182,16 @@ void Throttle::on_key(char key) noexcept {
       if (key == '5' || key == '6') {
         purpose_ = key == '5' ? Purpose::AddUnit : Purpose::RemoveUnit;
         start_entry(Entry::PickCab);
+      } else if (key == '2') {
+        purpose_ = Purpose::Pom;
+        start_entry(Entry::PickCab);
+      } else if (key == '3') {
+        if (view_.program_busy) {
+          end_entry();
+          set_program("Programming track busy", true);
+        } else {
+          start_entry(Entry::ProgMenu);
+        }
       } else if (key == '1' || key == '0') {
         if (view_.connected) {
           char buf[dccex::kMaxCommandSize];
@@ -169,9 +214,33 @@ void Throttle::on_key(char key) noexcept {
         end_entry();
       }
       return;
+    case Entry::ProgMenu:
+      if (key == '1' || key == '2') {
+        purpose_ = key == '1' ? Purpose::ReadCv : Purpose::WriteCv;
+        start_entry(Entry::CvNumber);
+      } else if (key == '3') {
+        end_entry();
+        start_prog(ProgOp::ReadAddress, 0, 0);
+      } else if (key == '4') {
+        start_entry(Entry::NewAddress);
+      } else if (key == '*') {
+        end_entry();
+      }
+      return;
+    case Entry::PomConfirm:
+      if (key == '#') {
+        end_entry();
+        send_pom();
+      } else if (key == '*') {
+        end_entry();
+      }
+      return;
     case Entry::CabAddress:
     case Entry::UnitAddress:
     case Entry::FunctionNumber:
+    case Entry::CvNumber:
+    case Entry::CvValue:
+    case Entry::NewAddress:
       on_digits_step(key);
       return;
   }
@@ -195,26 +264,68 @@ void Throttle::on_digits_step(char key) noexcept {
       }
       return;
     }
-    std::uint32_t address = 0;
+    std::uint32_t number = 0;
     for (std::size_t d = 0; d < digit_count_; ++d) {
-      address = address * 10u + static_cast<std::uint32_t>(digits_[d] - '0');
+      number = number * 10u + static_cast<std::uint32_t>(digits_[d] - '0');
     }
     digit_count_ = 0;
+    // Each step's range, and the refusal shown when outside it.
+    std::uint32_t low = 1;
+    std::uint32_t high = kMaxAddress;
+    const char* range = "1 to 10239";
     if (entry_ == Entry::FunctionNumber) {
-      if (address > kMaxFunction) {
-        entry_error_ = "0 to 28";
-      } else {
-        finish_function(static_cast<std::uint8_t>(address));
-        return;
-      }
-    } else if (address < 1 || address > kMaxAddress) {
-      entry_error_ = "1 to 10239";
-    } else {
-      finish_address(static_cast<std::uint16_t>(address));
+      low = 0;
+      high = kMaxFunction;
+      range = "0 to 28";
+    } else if (entry_ == Entry::CvNumber) {
+      high = kMaxCv;
+      range = "1 to 1024";
+    } else if (entry_ == Entry::CvValue) {
+      low = 0;
+      high = 255;
+      range = "0 to 255";
+    }
+    if (number >= low && number <= high) {
+      finish_number(static_cast<std::uint16_t>(number));
       return;
     }
+    entry_error_ = range;
   }
   update_prompt();
+}
+
+// A number was entered and is in range for the step.
+void Throttle::finish_number(std::uint16_t number) noexcept {
+  switch (entry_) {
+    case Entry::FunctionNumber:
+      finish_function(static_cast<std::uint8_t>(number));
+      return;
+    case Entry::CvNumber:
+      entry_cv_ = number;
+      if (purpose_ == Purpose::ReadCv) {
+        end_entry();
+        start_prog(ProgOp::ReadCv, number, 0);
+      } else {
+        start_entry(Entry::CvValue);
+      }
+      return;
+    case Entry::CvValue:
+      entry_value_ = number;
+      if (purpose_ == Purpose::Pom) {
+        start_entry(Entry::PomConfirm);
+      } else {
+        end_entry();
+        start_prog(ProgOp::WriteCv, entry_cv_, number);
+      }
+      return;
+    case Entry::NewAddress:
+      end_entry();
+      start_prog(ProgOp::WriteAddress, 0, number);
+      return;
+    default:
+      finish_address(number);
+      return;
+  }
 }
 
 // An address was entered and is in range.
@@ -276,7 +387,43 @@ void Throttle::update_prompt() noexcept {
     case Entry::PickCab:
       put(purpose_ == Purpose::AddUnit      ? "Add unit to cab: "
           : purpose_ == Purpose::RemoveUnit ? "Remove unit from cab: "
+          : purpose_ == Purpose::Pom        ? "POM on cab: "
                                             : "Function on cab: ");
+      if (entry_error_ != nullptr) put(entry_error_);
+      break;
+    case Entry::ProgMenu: put("Prog: 1 read 2 write 3 addr 4 set"); break;
+    case Entry::PomConfirm:
+      put("Write CV ");
+      append_number(next, sizeof next, pos, entry_cv_);
+      put(" = ");
+      append_number(next, sizeof next, pos, entry_value_);
+      put(" to ");
+      append_number(next, sizeof next, pos, cab(entry_cab_).address());
+      put("? #");
+      break;
+    case Entry::CvNumber:
+    case Entry::CvValue:
+    case Entry::NewAddress:
+      if (purpose_ == Purpose::Pom) {
+        put("POM cab ");
+        append(next, sizeof next, pos, cab_letter(entry_cab_));
+        put(" CV");
+      } else if (entry_ == Entry::NewAddress) {
+        put("Write address");
+      } else {
+        put(purpose_ == Purpose::ReadCv ? "Read CV" : "Write CV");
+      }
+      if (entry_ == Entry::CvValue) {
+        put(" ");
+        append_number(next, sizeof next, pos, entry_cv_);
+        put(" value");
+      }
+      put(": ");
+      if (entry_error_ != nullptr) {
+        put(entry_error_);
+      } else {
+        for (std::size_t d = 0; d < digit_count_; ++d) append(next, sizeof next, pos, digits_[d]);
+      }
       break;
     case Entry::Facing: put("Facing 1=same 2=rev"); break;
     case Entry::Recent:
@@ -719,6 +866,125 @@ void Throttle::layout_stop() noexcept {
   for (std::size_t i = 0; i < kCabCount; ++i) stop_cab(i, /*send_each=*/false);
 }
 
+// --- Programming -----------------------------------------------------------------------
+
+void Throttle::set_program(const char* text, bool busy) noexcept {
+  if (same_text(text, view_.program) && busy == view_.program_busy) return;
+  std::size_t pos = 0;
+  append(view_.program, sizeof view_.program, pos, text);  // terminates even when empty
+  view_.program_busy = busy;
+  touch();
+}
+
+// Writes the entered CV on the main, to the lead of the cab's train.
+void Throttle::send_pom() noexcept {
+  if (!view_.connected) {
+    set_program("Not connected", view_.program_busy);
+    return;
+  }
+  const std::uint16_t lead = cab(entry_cab_).address();
+  char buf[dccex::kMaxCommandSize];
+  const dccex::Encoded r =
+      dccex::encode::write_cv_main(buf, lead, entry_cv_, static_cast<std::uint8_t>(entry_value_));
+  if (r.ok()) send_(send_ctx_, buf, r.length);
+  Text t;
+  t << "Sent CV " << entry_cv_ << " = " << entry_value_ << " to " << lead;
+  set_program(t.buf, view_.program_busy);
+}
+
+void Throttle::start_prog(ProgOp op, std::uint16_t cv, std::uint16_t value) noexcept {
+  if (!view_.connected) {
+    set_program("Not connected", false);
+    return;
+  }
+  char buf[dccex::kMaxCommandSize];
+  dccex::Encoded r;
+  Text t;
+  switch (op) {
+    case ProgOp::ReadCv:
+      r = dccex::encode::read_cv(buf, cv);
+      t << "Reading CV " << cv << "...";
+      break;
+    case ProgOp::WriteCv:
+      r = dccex::encode::write_cv(buf, cv, static_cast<std::uint8_t>(value));
+      t << "Writing CV " << cv << " = " << value << "...";
+      break;
+    case ProgOp::ReadAddress:
+      r = dccex::encode::read_address(buf);
+      t << "Reading address...";
+      break;
+    default:
+      r = dccex::encode::write_address(buf, value);
+      t << "Writing address " << value << "...";
+      break;
+  }
+  if (r.ok()) send_(send_ctx_, buf, r.length);
+  prog_op_ = op;
+  prog_cv_ = cv;  // prog_value_ is set from the reply
+  prog_started_ms_ = now_;
+  set_program(t.buf, true);
+}
+
+// Ends the operation under way: with a reason it failed, otherwise the
+// result is shown from what was read or written.
+void Throttle::end_prog(const char* reason) noexcept {
+  const bool cv_op = prog_op_ == ProgOp::ReadCv || prog_op_ == ProgOp::WriteCv;
+  Text t;
+  if (reason != nullptr) {
+    if (cv_op) t << "CV " << prog_cv_;
+    else t << "Address";
+    t << ": " << reason;
+  } else if (cv_op) {
+    t << "CV " << prog_cv_ << " = " << prog_value_;
+    if (prog_op_ == ProgOp::WriteCv) t << " written";
+  } else {
+    t << "Address " << prog_value_;
+    if (prog_op_ == ProgOp::WriteAddress) t << " written";
+  }
+  prog_op_ = ProgOp::None;
+  set_program(t.buf, false);
+}
+
+void Throttle::on_prog_reply(const dccex::Event& e) noexcept {
+  if (prog_op_ == ProgOp::None) return;
+  const char* no_answer = "no answer from loco";
+  switch (e.type) {
+    case dccex::EventType::Failed:
+      end_prog("refused by station");
+      return;
+    case dccex::EventType::CvRead:
+    case dccex::EventType::CvWritten: {
+      const ProgOp op = e.type == dccex::EventType::CvRead ? ProgOp::ReadCv : ProgOp::WriteCv;
+      if (prog_op_ != op || e.cv.cv != prog_cv_) return;
+      if (!e.cv.ok()) {
+        end_prog(no_answer);
+        return;
+      }
+      prog_value_ = static_cast<std::uint16_t>(e.cv.value);
+      end_prog(nullptr);
+      return;
+    }
+    case dccex::EventType::AddressRead:
+      if (e.address.long_unsupported) {
+        if (prog_op_ == ProgOp::WriteAddress) end_prog("long not supported");
+        return;
+      }
+      if (prog_op_ != ProgOp::ReadAddress) return;
+      break;
+    case dccex::EventType::AddressWritten:
+      if (prog_op_ != ProgOp::WriteAddress) return;
+      break;
+    default:
+      return;
+  }
+  if (!e.address.ok()) {
+    end_prog(no_answer);
+    return;
+  }
+  prog_value_ = static_cast<std::uint16_t>(e.address.address);
+  end_prog(nullptr);
+}
+
 // --- Station ------------------------------------------------------------------------
 
 void Throttle::receive(const char* data, std::size_t len) noexcept {
@@ -731,6 +997,7 @@ void Throttle::on_message_thunk(void* self, dccex::StringView message) noexcept 
 
 void Throttle::on_message(dccex::StringView message) noexcept {
   const dccex::Event e = dccex::decode(message);
+  on_prog_reply(e);
   if (e.type == dccex::EventType::PowerAll || e.type == dccex::EventType::PowerTrack ||
       e.type == dccex::EventType::PowerRole) {
     on_power(e);
@@ -822,6 +1089,7 @@ void Throttle::set_power(dnt::Power power) noexcept {
 
 void Throttle::set_connected(bool connected) noexcept {
   framer_.reset();
+  if (!connected && prog_op_ != ProgOp::None) end_prog("connection lost");
   tracks_known_ = 0;  // every track's bit is set again when it is next reported
   set_power(Power::Unknown);
   for (auto& ctl : control_) {
@@ -875,6 +1143,7 @@ void Throttle::tick(std::uint32_t now_ms) noexcept {
   }
 
   if (entry_ != Entry::None && now_ - last_key_ms_ >= kEntryTimeoutMs) end_entry();
+  if (prog_op_ != ProgOp::None && now_ - prog_started_ms_ >= kProgTimeoutMs) end_prog("no reply");
 }
 
 }  // namespace dnt

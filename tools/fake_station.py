@@ -2,8 +2,9 @@
 """A fake DCC-EX command station for testing throttles without a layout.
 
 Speaks enough of the DCC-EX native protocol over TCP to exercise a throttle:
-status, track power, loco queries, throttle and function commands, emergency
-stop and forget. Like JMRI's DCC++ over TCP server, it broadcasts loco and
+status, track power, loco queries, throttle and function commands, a decoder
+on the programming track (CV and address reads and writes), programming on
+the main, emergency stop and forget. Like JMRI's DCC++ over TCP server, it broadcasts loco and
 power changes to every connected client.
 
     fake_station.py [--port 2560] [--log commands.txt]
@@ -22,6 +23,8 @@ class Station:
     def __init__(self, log_path):
         self.locos = {}  # cab -> {"speed": 0..126, "forward": bool, "estop": bool, "functions": int}
         self.power = False
+        # The decoder on the programming track: short address 3.
+        self.prog_cvs = {1: 3, 17: 192, 18: 0, 29: 6}
         self.clients = {}  # socket -> receive buffer
         self.log = open(log_path, "a", buffering=1) if log_path else None
 
@@ -81,6 +84,30 @@ class Station:
                 else:
                     loco["functions"] &= ~(1 << fn)
                 self.broadcast(self.loco_message(cab, loco))
+            elif op == "R" and len(args) == 1:
+                cv = ints()[0]
+                reply(f"<v {cv} {self.prog_cvs.get(cv, 0)}>")
+            elif op == "R" and not args:
+                cvs = self.prog_cvs
+                long_address = cvs[29] & 0x20
+                address = ((cvs[17] - 192) << 8 | cvs[18]) if long_address else cvs[1]
+                reply(f"<r {address}>")
+            elif op == "W" and len(args) == 2:
+                cv, value = ints()
+                self.prog_cvs[cv] = value
+                reply(f"<r {cv} {value}>")
+            elif op == "W" and len(args) == 1:
+                address = ints()[0]
+                if address < 128:
+                    self.prog_cvs[1] = address
+                    self.prog_cvs[29] &= ~0x20
+                else:
+                    self.prog_cvs[17] = 192 + (address >> 8)
+                    self.prog_cvs[18] = address & 0xFF
+                    self.prog_cvs[29] |= 0x20
+                reply(f"<w {address}>")
+            elif op == "w" and len(args) == 3:
+                pass  # programming on the main has no reply
             elif op == "!" and not args:
                 for cab, loco in self.locos.items():
                     loco["estop"] = True

@@ -29,6 +29,14 @@ route 2 train
 press estop
 wait 200
 recent
+key D3129#
+wait 200
+key D344014#
+wait 200
+key D33
+wait 200
+key D2A3#4##
+wait 200
 view
 quit
 """
@@ -44,6 +52,10 @@ EXPECTED_COMMANDS = [
     "<F 3 1 1>",
     "<!>",
     "<0>",
+    "<R 29>",
+    "<W 4014>",
+    "<R>",
+    "<w 3 3 4>",
 ]
 
 
@@ -83,6 +95,10 @@ def main():
             "to train: F2",
             "1. 4014 fwd 0 STOP [cab B]",
             "2. 3 rev 0 STOP [cab A]",
+            "| CV 29 = 6",
+            "| Address 4014 written",
+            "| Address 4014",
+            "| Sent CV 3 = 4 to 3",
             "A 3 rev 0 [R] fn 1 STOP | B 4014 fwd 0 [F] STOP | online, power off",
             "bye",
         ]:

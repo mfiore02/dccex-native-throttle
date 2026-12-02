@@ -62,6 +62,8 @@ struct Rig {
 
   const dnt::CabView& cab(Cab c) const { return throttle.view().cab(c); }
   std::string prompt() const { return throttle.view().prompt; }
+  std::string program() const { return throttle.view().program; }
+  bool busy() const { return throttle.view().program_busy; }
 
   // Assigns `address` to cab `c` and answers the station's query with the
   // given loco state.

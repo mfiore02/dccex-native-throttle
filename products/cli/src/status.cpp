@@ -62,6 +62,10 @@ std::string format_status(const dnt::View& view, dnt::Cab selected, bool mark_se
   } else {
     s += " | offline";
   }
+  if (view.program[0] != '\0') {
+    s += " | ";
+    s += view.program;
+  }
   if (view.prompt[0] != '\0') {
     s += " | ";
     s += view.prompt;

@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <cstdio>
+
 #include <cstring>
 #include <string>
 
@@ -141,6 +143,14 @@ TEST_CASE("the recent trains list") {
         "1. 3+4015r fwd 5 [cab A]\n"
         "2. 7 ?\n"
         "3. 22 rev 0 STOP [cab A B]");
+}
+
+TEST_CASE("the programming line comes before the prompt") {
+  auto v = view();
+  std::snprintf(v.program, sizeof v.program, "%s", "Reading CV 29...");
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | offline | Reading CV 29...");
+  std::snprintf(v.prompt, sizeof v.prompt, "%s", "Menu: ");
+  CHECK(format_status(v, Cab::A, false) == "A --- | B --- | offline | Reading CV 29... | Menu: ");
 }
 
 }  // TEST_SUITE

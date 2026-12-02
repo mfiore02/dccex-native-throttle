@@ -134,7 +134,10 @@ struct View {
   Power power = Power::Unknown;
   RecentTrain recent[kRecentCapacity];
   std::uint8_t recent_count = 0;
-  char prompt[kPromptSize] = {};  // keypad entry in progress, null-terminated
+  char prompt[kPromptSize] = {};
+  // What a programming operation is doing, or its last result; empty if none.
+  char program[kPromptSize] = {};
+  bool program_busy = false;  // a programming-track operation is under way  // keypad entry in progress, null-terminated
   std::uint32_t revision = 0;     // increments whenever anything above changes
 
   const CabView& cab(Cab c) const noexcept { return cabs[static_cast<std::size_t>(c)]; }
@@ -186,8 +189,12 @@ private:
     bool ref_emergency_stop = false;
   };
 
-  enum class Entry : std::uint8_t { None, CabAddress, Recent, Menu, PickCab, UnitAddress, Facing, FunctionNumber };
-  enum class Purpose : std::uint8_t { AddUnit, RemoveUnit, Function };
+  enum class Entry : std::uint8_t {
+    None, CabAddress, Recent, Menu, PickCab, UnitAddress, Facing, FunctionNumber,
+    ProgMenu, CvNumber, CvValue, NewAddress, PomConfirm
+  };
+  enum class Purpose : std::uint8_t { AddUnit, RemoveUnit, Function, Pom, ReadCv, WriteCv };
+  enum class ProgOp : std::uint8_t { None, ReadCv, WriteCv, ReadAddress, WriteAddress };
 
   // A momentary function being held: what its press turned on, so the
   // release turns off exactly that.
@@ -210,6 +217,14 @@ private:
   void on_press(std::size_t i, Button button) noexcept;
   void on_release(std::size_t i, Button button) noexcept;
   void finish_function(std::uint8_t function) noexcept;
+  void finish_number(std::uint16_t number) noexcept;
+
+  // Programming.
+  void send_pom() noexcept;
+  void start_prog(ProgOp op, std::uint16_t cv, std::uint16_t value) noexcept;
+  void on_prog_reply(const dccex::Event& e) noexcept;
+  void end_prog(const char* reason) noexcept;  // null: success
+  void set_program(const char* text, bool busy) noexcept;
   const ButtonFunction& button_setting(std::size_t slot) const noexcept;
   std::size_t function_targets(std::size_t i, std::uint8_t function, std::uint16_t* out) const noexcept;
   void toggle_function(std::size_t i, std::uint8_t function) noexcept;
@@ -261,6 +276,14 @@ private:
   std::uint8_t recent_id_[kRecentCapacity] = {};
   std::uint8_t cab_entry_[kCabCount] = {};
   std::size_t recent_pos_ = 0;  // the entry shown while browsing
+
+  // Programming: the CV and value being entered, and the operation under way.
+  std::uint16_t entry_cv_ = 0;
+  std::uint16_t entry_value_ = 0;
+  ProgOp prog_op_ = ProgOp::None;
+  std::uint16_t prog_cv_ = 0;
+  std::uint16_t prog_value_ = 0;  // the value or address written
+  std::uint32_t prog_started_ms_ = 0;
   dccex::Framer<> framer_;
   std::uint32_t now_ = 0;
 

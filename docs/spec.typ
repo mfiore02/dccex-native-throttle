@@ -264,8 +264,8 @@ The keypad drives every action that is not a dedicated control. The four letter 
   [Remove a unit], [`D 6` cab address `#`], [The loco keeps running as it was.],
   [Track power on], [`D 1`], [Takes effect on the second key, no `#`.],
   [Track power off], [`D 0`], [],
-  [Program on the main], [`D 2` cab CV `#` value `#` `#`], [Writes a CV on the cab's loco, or a consist's lead, while it is on the layout. The final `#` confirms; see below.],
-  [Read a CV], [`D 3 1` CV `#`], [Programming track.],
+  [Program on the main], [`D 2` cab CV `#` value `#` `#`], [Writes a CV on the cab's loco, or a consist's lead, while it is on the layout. The final `#` confirms, from the prompt "Write CV 29 = 6 to 3? #"; see Programming.],
+  [Read a CV], [`D 3 1` CV `#`], [Programming track. After `D 3` the prompt lists the four: "Prog: 1 read 2 write 3 addr 4 set".],
   [Write a CV], [`D 3 2` CV `#` value `#`], [Programming track.],
   [Read the address], [`D 3 3`], [Programming track.],
   [Write the address], [`D 3 4` address `#`], [Programming track. Short or long is chosen by the command station from the value.],
@@ -294,10 +294,14 @@ Two things keep this option open at little cost:
 
 == Programming
 
-- *On the main*, for a cab's loco: enter CV number and value, confirm, and the core sends `<w cab cv value>`. There is no reply to show, only that it was sent.
-- *On the programming track*: read a CV, write a CV, read the address, write the address. No confirmation.
-- One programming-track operation at a time, as the command station requires. The core shows "busy" until the reply, `<X>`, or a timeout.
-- Results are shown in the view until the next key is pressed.
+- *On the main*, for a cab's loco: enter CV number and value, confirm, and the core sends `<w cab cv value>` to the lead. There is no reply to show, only that it was sent: "Sent CV 29 = 6 to 3".
+- *On the programming track*: read a CV (`<R cv>`), write a CV (`<W cv value>`), read the address (`<R>`), write the address (`<W address>`). No confirmation.
+- Ranges: CV 1 to 1024, value 0 to 255, address 1 to 10239. A value out of range is refused in the prompt, like an address.
+- One programming-track operation at a time, as the command station requires. While one is under way the view shows what it is doing ("Reading CV 29..."), and `D 3` is refused with "Programming track busy". Driving goes on as normal meanwhile.
+- The operation ends with its reply: `<v cv value>` for a read, `<r cv value>` for a write, `<r address>` and `<w address>` for the address. A reply for another CV or another operation is ignored, since the station may be answering another throttle. A value of -1 means the decoder did not answer: "CV 29: no answer from loco".
+- It also ends on `<X>` ("refused by station"), after 15 seconds with no reply ("no reply"; reads verify bit by bit and can take several seconds), or if the connection drops ("connection lost").
+- The result stays in the view until the next keypad key, which still does its usual job.
+- While disconnected, nothing is sent and the result is "Not connected".
 
 == Connection
 
@@ -309,8 +313,8 @@ Two things keep this option open at little cost:
 
 The view is the complete description of what the display shows. The CLI prints it; the Pico product draws it on the OLED. Neither decides what to show.
 
-- Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning; programming-busy flag.
-- Throttle: connection state, track power (on, off, partial or unknown), command station version, the keypad prompt in progress, the last programming result or error.
+- Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning.
+- Throttle: connection state, track power (on, off, partial or unknown), command station version, the keypad prompt in progress, and the programming line: what a programming operation is doing, or its last result, with a busy flag. The programming track is shared, so this is not per cab.
 - The recent trains list, most recent first: each train's units and facings, its latest speed, direction and emergency stop, and which cab it is on, if any.
 - A change counter that increments whenever anything in the view changes.
 
