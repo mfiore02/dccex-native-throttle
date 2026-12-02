@@ -83,13 +83,14 @@ Keypad entries worth knowing (the spec has the full grammar):
 | Keys | Does |
 |---|---|
 | `A` address `#` | Put a loco on cab A (`B` for cab B); `A#` clears the cab |
+| `AA` … `#` | Recent trains: each `A` steps to the next, `#` puts it on cab A, consists included |
 | `D1`, `D0` | Track power on, off |
 | `C` cab function `#` | Toggle a function, e.g. `CA5#` toggles F5 on cab A |
 | `D5` cab address `#` facing | Add a unit to a consist: facing `1` same way, `2` reversed |
 | `D6` cab address `#` | Remove a unit from a consist |
 
 Functions go to a consist's lead unless routed to the whole train. `:route 8 train` sends F8 to
-every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings.
+every unit; `:button horn 2 momentary` reassigns a button; `:settings` shows the current settings, and `:recent` lists the recent trains.
 The CLI doesn't save settings yet.
 
 Terminals that support the kitty keyboard protocol, including iTerm2, Ghostty, kitty and WezTerm,

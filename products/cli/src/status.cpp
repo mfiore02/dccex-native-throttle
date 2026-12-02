@@ -69,4 +69,33 @@ std::string format_status(const dnt::View& view, dnt::Cab selected, bool mark_se
   return s;
 }
 
+std::string format_recent(const dnt::View& view) {
+  if (view.recent_count == 0) return "no recent trains";
+  std::string out;
+  for (std::size_t k = 0; k < view.recent_count; ++k) {
+    const dnt::RecentTrain& t = view.recent[k];
+    if (k > 0) out += '\n';
+    out += std::to_string(k + 1) + ". ";
+    for (std::size_t u = 0; u < t.unit_count; ++u) {
+      if (u > 0) out += '+';
+      out += std::to_string(t.units[u].address);
+      if (t.units[u].reversed) out += 'r';
+    }
+    if (!t.known) {
+      out += " ?";
+    } else {
+      out += t.forward ? " fwd " : " rev ";
+      out += std::to_string(t.speed);
+      if (t.emergency_stop) out += " STOP";
+    }
+    if (t.on_cab[0] || t.on_cab[1]) {
+      out += " [cab";
+      if (t.on_cab[0]) out += " A";
+      if (t.on_cab[1]) out += " B";
+      out += ']';
+    }
+  }
+  return out;
+}
+
 }  // namespace cli

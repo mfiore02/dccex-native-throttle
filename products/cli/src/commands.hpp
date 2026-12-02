@@ -25,6 +25,7 @@ struct Command {
     Route,       // `function`, `route`
     Button,      // `button`, `function`, `momentary`
     Settings,
+    Recent,
     Error,       // `text`: what was wrong
   };
 

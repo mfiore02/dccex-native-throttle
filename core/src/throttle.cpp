@@ -33,6 +33,15 @@ bool same_text(const char* a, const char* b) noexcept {
   return *a == *b;
 }
 
+// Whether a recent entry is exactly these units and facings.
+bool same_train(const RecentTrain& t, const Unit* units, std::size_t count) noexcept {
+  if (t.unit_count != count) return false;
+  for (std::size_t u = 0; u < count; ++u) {
+    if (t.units[u].address != units[u].address || t.units[u].reversed != units[u].reversed) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 Throttle::Throttle(SendFn send, void* ctx) noexcept : send_(send), send_ctx_(ctx), view_() {}
@@ -92,10 +101,21 @@ void Throttle::on_key(char key) noexcept {
     start_entry(purpose_ == Purpose::Function ? Entry::FunctionNumber : Entry::UnitAddress);
     return;
   }
-  // Otherwise a letter starts a new entry.
+  // Otherwise a letter starts a new entry, except that the same cab's key
+  // with nothing typed browses the recent trains, and steps through them.
   if (key == 'A' || key == 'B') {
-    entry_cab_ = key == 'A' ? 0 : 1;
-    start_entry(Entry::CabAddress);
+    const std::size_t c = key == 'A' ? 0 : 1;
+    const bool same_cab = entry_cab_ == c;
+    if (same_cab && entry_ == Entry::Recent) {
+      recent_pos_ = next_recent(c, recent_pos_);
+      update_prompt();
+    } else if (same_cab && entry_ == Entry::CabAddress && digit_count_ == 0) {
+      recent_pos_ = next_recent(c, kRecentCapacity);
+      start_entry(Entry::Recent);
+    } else {
+      entry_cab_ = c;
+      start_entry(Entry::CabAddress);
+    }
     return;
   }
   if (key == 'D') {
@@ -110,6 +130,18 @@ void Throttle::on_key(char key) noexcept {
 
   switch (entry_) {
     case Entry::None:
+      return;
+    case Entry::Recent:
+      if (key >= '0' && key <= '9') {
+        start_entry(Entry::CabAddress);
+        on_digits_step(key);
+      } else if (key == '*') {
+        end_entry();
+      } else if (key == '#' && recent_pos_ < view_.recent_count) {
+        const RecentTrain train = view_.recent[recent_pos_];  // a copy: putting it on reorders the list
+        put_train(entry_cab_, train.units, train.unit_count);
+        end_entry();
+      }
       return;
     case Entry::Menu:
       if (key == '5' || key == '6') {
@@ -247,6 +279,26 @@ void Throttle::update_prompt() noexcept {
                                             : "Function on cab: ");
       break;
     case Entry::Facing: put("Facing 1=same 2=rev"); break;
+    case Entry::Recent:
+      put("Cab ");
+      append(next, sizeof next, pos, cab_letter(entry_cab_));
+      put(" recent: ");
+      if (recent_pos_ >= view_.recent_count) {
+        put("none");
+        break;
+      }
+      for (std::size_t u = 0; u < view_.recent[recent_pos_].unit_count; ++u) {
+        const Unit& unit = view_.recent[recent_pos_].units[u];
+        char digits[6];
+        std::size_t n = 0;
+        for (std::uint16_t a = unit.address; a != 0; a = static_cast<std::uint16_t>(a / 10)) {
+          digits[n++] = static_cast<char>('0' + a % 10);
+        }
+        if (u > 0) append(next, sizeof next, pos, '+');
+        while (n > 0) append(next, sizeof next, pos, digits[--n]);
+        if (unit.reversed) append(next, sizeof next, pos, 'r');
+      }
+      break;
     case Entry::CabAddress:
     case Entry::UnitAddress:
     case Entry::FunctionNumber:
@@ -272,17 +324,139 @@ void Throttle::update_prompt() noexcept {
 // --- Trains --------------------------------------------------------------------------
 
 void Throttle::assign(std::size_t i, std::uint16_t address) noexcept {
+  const Unit unit{address, false};
+  put_train(i, &unit, address != 0 ? 1 : 0);
+}
+
+// Puts a train on cab i, or clears it with no units, and asks the station
+// for every unit's state.
+void Throttle::put_train(std::size_t i, const Unit* units, std::size_t count) noexcept {
   CabView& c = cab(i);
   const Direction lever = c.lever;
   c = CabView{};
   c.lever = lever;
-  if (address != 0) {
-    c.units[0].address = address;
-    c.unit_count = 1;
-  }
+  for (std::size_t u = 0; u < count; ++u) c.units[u] = units[u];
+  c.unit_count = static_cast<std::uint8_t>(count);
   control_[i] = CabControl{};
   touch();
-  if (address != 0 && view_.connected) send_query(address);
+  if (view_.connected) {
+    for (std::size_t u = 0; u < count; ++u) send_query(units[u].address);
+  }
+  if (count == 0) {
+    cab_entry_[i] = 0;
+    refresh_on_cab();
+  } else {
+    use_train(i);
+  }
+}
+
+// --- Recent trains --------------------------------------------------------------------
+
+std::size_t Throttle::recent_index(std::uint8_t id) const noexcept {
+  for (std::size_t k = 0; k < view_.recent_count; ++k) {
+    if (recent_id_[k] == id) return k;
+  }
+  return view_.recent_count;
+}
+
+// The index of the entry with exactly these units and facings, or the count.
+std::size_t Throttle::find_recent(const Unit* units, std::size_t count) const noexcept {
+  for (std::size_t k = 0; k < view_.recent_count; ++k) {
+    if (same_train(view_.recent[k], units, count)) return k;
+  }
+  return view_.recent_count;
+}
+
+// Cab i has just been given its train: bring its entry to the front, adding
+// one if the list does not have this train.
+void Throttle::use_train(std::size_t i) noexcept {
+  const CabView& c = cab(i);
+  std::size_t k = find_recent(c.units, c.unit_count);
+  RecentTrain train;
+  std::uint8_t id = 0;
+  if (k < view_.recent_count) {
+    train = view_.recent[k];
+    id = recent_id_[k];
+  } else {
+    if (view_.recent_count == kRecentCapacity) {
+      // Full: drop the least recently used train not on a cab. With two
+      // cabs and more than two entries there is always one.
+      std::size_t drop = view_.recent_count;
+      for (std::size_t j = view_.recent_count; j-- > 0 && drop == view_.recent_count;) {
+        if (recent_id_[j] != cab_entry_[0] && recent_id_[j] != cab_entry_[1]) drop = j;
+      }
+      drop_recent(drop);
+    }
+    for (std::size_t u = 0; u < c.unit_count; ++u) train.units[u] = c.units[u];
+    train.unit_count = c.unit_count;
+    // The smallest id not in use; there are more ids than entries.
+    for (id = 1; recent_index(id) < view_.recent_count; ++id) {
+    }
+    k = view_.recent_count;
+    view_.recent_count = static_cast<std::uint8_t>(view_.recent_count + 1);
+  }
+  for (std::size_t j = k; j > 0; --j) {  // shift the newer entries down one
+    view_.recent[j] = view_.recent[j - 1];
+    recent_id_[j] = recent_id_[j - 1];
+  }
+  view_.recent[0] = train;
+  recent_id_[0] = id;
+  cab_entry_[i] = id;
+  refresh_on_cab();
+}
+
+// Cab i's train changed: its entry follows, and any entry not on a cab that
+// is now the same train is dropped. An entry shared with the other cab stays
+// as the other cab still drives it; this cab gets an entry of its own.
+void Throttle::sync_recent(std::size_t i) noexcept {
+  const CabView& c = cab(i);
+  if (cab_entry_[i] == cab_entry_[1 - i]) {
+    use_train(i);
+    return;
+  }
+  for (std::size_t j = 0; j < view_.recent_count;) {
+    const bool on_cab = recent_id_[j] == cab_entry_[0] || recent_id_[j] == cab_entry_[1];
+    if (!on_cab && same_train(view_.recent[j], c.units, c.unit_count)) {
+      drop_recent(j);
+    } else {
+      ++j;
+    }
+  }
+  RecentTrain& e = view_.recent[recent_index(cab_entry_[i])];
+  for (std::size_t u = 0; u < kMaxUnits; ++u) e.units[u] = u < c.unit_count ? c.units[u] : Unit{};
+  e.unit_count = c.unit_count;
+  touch();
+}
+
+void Throttle::drop_recent(std::size_t index) noexcept {
+  for (std::size_t j = index; j + 1 < view_.recent_count; ++j) {
+    view_.recent[j] = view_.recent[j + 1];
+    recent_id_[j] = recent_id_[j + 1];
+  }
+  view_.recent_count = static_cast<std::uint8_t>(view_.recent_count - 1);
+  view_.recent[view_.recent_count] = RecentTrain{};
+  recent_id_[view_.recent_count] = 0;
+}
+
+void Throttle::refresh_on_cab() noexcept {
+  for (std::size_t k = 0; k < view_.recent_count; ++k) {
+    for (std::size_t i = 0; i < kCabCount; ++i) {
+      view_.recent[k].on_cab[i] = cab_entry_[i] != 0 && recent_id_[k] == cab_entry_[i];
+    }
+  }
+  touch();
+}
+
+// The next entry to show for cab `c` after index `after` (kRecentCapacity to
+// start), skipping the train already on that cab. The count if there is none.
+std::size_t Throttle::next_recent(std::size_t c, std::size_t after) const noexcept {
+  const std::size_t n = view_.recent_count;
+  const std::size_t start = after < n ? after + 1 : 0;
+  for (std::size_t step = 0; step < n; ++step) {
+    const std::size_t k = (start + step) % n;
+    if (recent_id_[k] != cab_entry_[c]) return k;
+  }
+  return n;
 }
 
 // Why `address` cannot be added to cab i's train, or null if it can.
@@ -308,6 +482,7 @@ void Throttle::add_unit(std::size_t i, std::uint16_t address, bool reversed) noe
   touch();
   // The train is stopped: send the new unit the same, which sets its direction.
   if (view_.connected) send_unit(i, u);
+  sync_recent(i);
 }
 
 bool Throttle::remove_unit(std::size_t i, std::uint16_t address) noexcept {
@@ -345,6 +520,7 @@ bool Throttle::remove_unit(std::size_t i, std::uint16_t address) noexcept {
   }
   touch();
   update_drift(i);
+  sync_recent(i);
   return true;
 }
 
@@ -562,6 +738,19 @@ void Throttle::on_message(dccex::StringView message) noexcept {
   }
   if (e.type != dccex::EventType::Loco) return;
   const dccex::LocoState& loco = e.loco;
+
+  for (std::size_t k = 0; k < view_.recent_count; ++k) {
+    RecentTrain& t = view_.recent[k];
+    if (t.units[0].address != loco.cab) continue;
+    const bool forward = loco.forward != t.units[0].reversed;
+    if (!t.known || t.speed != loco.speed || t.forward != forward || t.emergency_stop != loco.emergency_stop) {
+      t.known = true;
+      t.speed = loco.speed;
+      t.forward = forward;
+      t.emergency_stop = loco.emergency_stop;
+      touch();
+    }
+  }
 
   for (std::size_t i = 0; i < kCabCount; ++i) {
     CabView& c = cab(i);

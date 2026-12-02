@@ -359,6 +359,9 @@ private:
       case Kind::Settings:
         print_line(cli::format_settings(throttle_.settings()));
         break;
+      case Kind::Recent:
+        for (const std::string& line : split_lines(cli::format_recent(throttle_.view()) + "\n")) print_line(line);
+        break;
       case Kind::Error:
         print_line("! " + c.text);
         break;

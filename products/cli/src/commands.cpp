@@ -171,6 +171,7 @@ Command parse_command(const std::string& line) {
     return c;
   }
   if (cmd == "settings" && w.size() == 1) return simple(Command::Kind::Settings);
+  if (cmd == "recent" && w.size() == 1) return simple(Command::Kind::Recent);
   if (cmd == "connect") {
     long port = 0;
     if (w.size() != 3) return error("usage: connect <host> <port>");
@@ -247,6 +248,7 @@ const char* command_help() {
       "route <fn> train|lead     send a function to every unit of a consist, or the lead\n"
       "button <b> <fn> momentary|latching   assign horn, bell, fa or fb to a function\n"
       "settings                  print the button and routing settings\n"
+      "recent                    print the recent trains list\n"
       "connect <host> <port>     connect to JMRI or a command station\n"
       "disconnect                close the connection\n"
       "view                      print the full view\n"

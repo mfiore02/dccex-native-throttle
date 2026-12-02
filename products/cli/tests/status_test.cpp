@@ -118,4 +118,29 @@ TEST_CASE("track power is shown while online") {
   CHECK(format_status(v, Cab::A, false) == "A --- | B --- | offline");
 }
 
+TEST_CASE("the recent trains list") {
+  dnt::View v;
+  CHECK(cli::format_recent(v) == "no recent trains");
+  v.recent[0].units[0] = dnt::Unit{3, false};
+  v.recent[0].units[1] = dnt::Unit{4015, true};
+  v.recent[0].unit_count = 2;
+  v.recent[0].known = true;
+  v.recent[0].speed = 5;
+  v.recent[0].on_cab[0] = true;
+  v.recent[1].units[0] = dnt::Unit{7, false};
+  v.recent[1].unit_count = 1;
+  v.recent[2].units[0] = dnt::Unit{22, false};
+  v.recent[2].unit_count = 1;
+  v.recent[2].known = true;
+  v.recent[2].forward = false;
+  v.recent[2].emergency_stop = true;
+  v.recent[2].on_cab[0] = true;
+  v.recent[2].on_cab[1] = true;
+  v.recent_count = 3;
+  CHECK(cli::format_recent(v) ==
+        "1. 3+4015r fwd 5 [cab A]\n"
+        "2. 7 ?\n"
+        "3. 22 rev 0 STOP [cab A B]");
+}
+
 }  // TEST_SUITE

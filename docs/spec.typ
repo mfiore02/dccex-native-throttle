@@ -185,6 +185,13 @@ The throttle maintains consists itself, in the MVP: it sends every command for t
 - Each entry shows the train's latest state from broadcasts, including speed and direction, so the list also shows which trains are still running while they are not on a cab.
 - The list has a fixed capacity, 16 trains. When it is full, the least recently used train that is not on a cab drops off.
 - The list is not saved; it starts empty at every power-on.
+- A train is its units and their facings, in order. Loco 3 alone and the consist 3 + 4015 reversed are different trains, so both can be recalled.
+- A train moves to the front of the list when it is put on a cab, by address or from the list. Putting on a train the list already has reuses its entry instead of adding another.
+- While a train is on a cab, its entry follows the cab: adding and removing units changes the entry. If that makes it the same as another entry not on a cab, the other entry is dropped.
+- Clearing or reassigning a cab leaves its train in the list.
+- Each entry's speed, direction and emergency stop come from its lead's broadcasts.
+- Browsing (`A` `A`): the prompt shows the train, e.g. "Cab A recent: 3+4015r". Further presses of the same cab's key step to the next train, wrapping at the end. With nothing to show, "Cab A recent: none", and `#` does nothing. A digit starts address entry with that digit; `*` abandons.
+- Putting a train on a cab from the list asks the station for every unit's state, as assigning a loco does, and the encoder waits for the lead's.
 
 == Speed
 
@@ -304,7 +311,7 @@ The view is the complete description of what the display shows. The CLI prints i
 
 - Per cab: the train's units with their facings, or none; speed, direction, emergency stop and function states, from the lead; a drift warning; programming-busy flag.
 - Throttle: connection state, track power (on, off, partial or unknown), command station version, the keypad prompt in progress, the last programming result or error.
-- The recent trains list, with each train's latest speed and direction.
+- The recent trains list, most recent first: each train's units and facings, its latest speed, direction and emergency stop, and which cab it is on, if any.
 - A change counter that increments whenever anything in the view changes.
 
 = CLI product
@@ -391,6 +398,7 @@ Development helpers, not throttle features:
   [Command], [Effect],
   [`connect host port`, `disconnect`], [Open or close the connection to the command station or JMRI, to exercise connection loss and resynchronization.],
   [`view`], [Print the full view.],
+  [`recent`], [Print the recent trains list.],
   [`raw <...>`], [Send a native command directly, bypassing the core.],
   [`log on`, `log off`], [Show every message sent and received.],
   [`wait 500`], [Pause for the given milliseconds, for scripts.],

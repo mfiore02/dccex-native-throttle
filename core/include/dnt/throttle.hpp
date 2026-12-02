@@ -110,6 +110,21 @@ constexpr std::size_t kPromptSize = 40;
 
 // Everything the display shows. Products render it; they never decide what
 // to show.
+// Trains driven since start-up, most recent first.
+constexpr std::size_t kRecentCapacity = 16;
+static_assert(kRecentCapacity > kCabCount, "a full list must hold a train not on a cab, to drop");
+
+struct RecentTrain {
+  Unit units[kMaxUnits];
+  std::uint8_t unit_count = 0;
+  // The lead's latest reported state.
+  bool known = false;
+  std::uint8_t speed = 0;
+  bool forward = true;  // the train's direction, the lead's facing applied
+  bool emergency_stop = false;
+  bool on_cab[kCabCount] = {};
+};
+
 // Track power as the station reports it.
 enum class Power : std::uint8_t { Unknown, Off, On, Partial };
 
@@ -117,6 +132,8 @@ struct View {
   CabView cabs[kCabCount];
   bool connected = false;
   Power power = Power::Unknown;
+  RecentTrain recent[kRecentCapacity];
+  std::uint8_t recent_count = 0;
   char prompt[kPromptSize] = {};  // keypad entry in progress, null-terminated
   std::uint32_t revision = 0;     // increments whenever anything above changes
 
@@ -169,7 +186,7 @@ private:
     bool ref_emergency_stop = false;
   };
 
-  enum class Entry : std::uint8_t { None, CabAddress, Menu, PickCab, UnitAddress, Facing, FunctionNumber };
+  enum class Entry : std::uint8_t { None, CabAddress, Recent, Menu, PickCab, UnitAddress, Facing, FunctionNumber };
   enum class Purpose : std::uint8_t { AddUnit, RemoveUnit, Function };
 
   // A momentary function being held: what its press turned on, so the
@@ -207,6 +224,16 @@ private:
   static void on_message_thunk(void* self, dccex::StringView message) noexcept;
 
   void assign(std::size_t i, std::uint16_t address) noexcept;
+  void put_train(std::size_t i, const Unit* units, std::size_t count) noexcept;
+
+  // Recent trains.
+  std::size_t recent_index(std::uint8_t id) const noexcept;
+  std::size_t find_recent(const Unit* units, std::size_t count) const noexcept;
+  void use_train(std::size_t i) noexcept;
+  void sync_recent(std::size_t i) noexcept;
+  void drop_recent(std::size_t index) noexcept;
+  void refresh_on_cab() noexcept;
+  std::size_t next_recent(std::size_t cab, std::size_t after) const noexcept;
   const char* check_add(std::size_t i, std::uint16_t address) const noexcept;
   void add_unit(std::size_t i, std::uint16_t address, bool reversed) noexcept;
   bool remove_unit(std::size_t i, std::uint16_t address) noexcept;
@@ -229,6 +256,11 @@ private:
   // Track power as reported: one bit per track A..H.
   std::uint8_t tracks_known_ = 0;
   std::uint8_t tracks_on_ = 0;
+  // Recent trains: an id per entry, parallel to view_.recent, and the id of
+  // the entry for each cab's train (0 for none).
+  std::uint8_t recent_id_[kRecentCapacity] = {};
+  std::uint8_t cab_entry_[kCabCount] = {};
+  std::size_t recent_pos_ = 0;  // the entry shown while browsing
   dccex::Framer<> framer_;
   std::uint32_t now_ = 0;
 

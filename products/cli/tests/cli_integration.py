@@ -28,6 +28,7 @@ wait 200
 route 2 train
 press estop
 wait 200
+recent
 view
 quit
 """
@@ -80,6 +81,8 @@ def main():
             "A 3 rev 0 [R] | B 4014 fwd 2 [F] | online, power on",
             "A 3 rev 0 [R] fn 1 | B 4014 fwd 2 [F] | online, power on",
             "to train: F2",
+            "1. 4014 fwd 0 STOP [cab B]",
+            "2. 3 rev 0 STOP [cab A]",
             "A 3 rev 0 [R] fn 1 STOP | B 4014 fwd 0 [F] STOP | online, power off",
             "bye",
         ]:
