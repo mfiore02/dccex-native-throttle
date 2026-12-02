@@ -219,7 +219,7 @@ The throttle maintains consists itself, in the MVP: it sends every command for t
 
 The button assignments and the per-function routing are the core's settings: for each of horn, bell, F-A and F-B, a function number and whether it is momentary or latching; and for each function, lead or train. They start at the defaults above. A product can read and replace them, and is responsible for saving them; the CLI has commands for them (see Typed commands), and the Pico product will store them in flash.
 
-#open[Whether the button assignments are one set for the whole throttle in the MVP, or stored per loco. Per-loco maps would come naturally with the JMRI roster, post-MVP.]
+In the MVP the button assignments are one set for the whole throttle. Post-MVP, per-loco maps come with the JMRI roster, which already holds each loco's function labels.
 
 == Emergency stop
 
@@ -428,5 +428,4 @@ Later. The plan from the hardware discussion stands: Pico 2 W, two encoders on P
   [Topic], [Question],
   [Acceleration], [Post-MVP: curve and thresholds for encoder acceleration.],
   [Navigation stick], [Explore a five-way navigation switch and on-screen menus, alongside the keypad.],
-  [Button assignments], [One set for the whole throttle, or per loco.],
 )
